@@ -10,6 +10,11 @@
    frontkick.mjs status <review.json>                                      where the review is now
    frontkick.mjs stop  <review.json>                                       stop the server
    frontkick.mjs queue <project root> [--open] [--all]                     project reviews waiting for the person or the agent
+   frontkick.mjs install                                                    link this folder into the skills folders of Claude Code and Codex
+   frontkick.mjs setup --status                                             how FrontKick is set up: SETUP=none or the saved choice
+   frontkick.mjs setup --use always|ask [--scope global|project] [--root <project root>] [--design html,app,figma,other]
+                                                                            write the "when to open FrontKick" rule into the agents' instruction files
+   frontkick.mjs setup --remove [--scope global|project] [--root <project root>]   take the rule out again
 
    review.json may set "lang" ("ru", "en", ...): the panel speaks it, English when there is no dictionary for it.
    Mockup and panel share one address: the panel is /__review/, everything else is the mockup itself
@@ -31,8 +36,8 @@ const [cmd, reviewArg, ...rest] = process.argv.slice(2);
 const flag = name => rest.includes('--' + name);
 const opt = (name, def) => { const i = rest.indexOf('--' + name); return i >= 0 ? rest[i + 1] : def; };
 
-if (!cmd || !reviewArg || cmd === 'help') { console.log(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('*/')[0].split('\n').slice(1).join('\n').replace('/* ', '')); process.exit(cmd ? 0 : 2); }
-const REVIEW = path.resolve(reviewArg);
+if (!cmd || cmd === 'help' || (!reviewArg && !['install', 'setup'].includes(cmd))) { console.log(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('*/')[0].split('\n').slice(1).join('\n').replace('/* ', '')); process.exit(cmd ? 0 : 2); }
+const REVIEW = path.resolve(reviewArg || '.');
 const DIR = cmd === 'queue' || cmd === 'new' ? REVIEW : path.dirname(REVIEW);
 const F = { state: path.join(DIR, 'state.json'), draft: path.join(DIR, 'draft.json'), server: path.join(DIR, 'server.json') };
 const readJson = (file, def) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return def; } };
@@ -47,6 +52,102 @@ function savePrefs(next) {
 }
 const writeJson = (file, data) => { const tmp = file + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(data, null, 2)); fs.renameSync(tmp, file); };
 const die = (text, code = 1) => { console.error(text); process.exit(code); };
+
+/* ---------- установка и настройка: когда агенту открывать FrontKick ---------- */
+const HOME = os.homedir(), SKILL_MD = path.join(HERE, 'SKILL.md');
+const BEGIN = '<!-- frontkick:start -->', END = '<!-- frontkick:end -->';
+/* файлы инструкций агентов: глобальные — только у установленных агентов, в проекте — AGENTS.md и свои файлы агентов, если они есть */
+function ruleTargets(scope, root) {
+  if (scope === 'global') return [['Claude Code', path.join(HOME, '.claude', 'CLAUDE.md')], ['Codex', path.join(HOME, '.codex', 'AGENTS.md')], ['Gemini CLI', path.join(HOME, '.gemini', 'GEMINI.md')]]
+    .filter(([, file]) => fs.existsSync(path.dirname(file)));
+  const list = [['AGENTS.md (Codex, Cursor and other agents)', path.join(root, 'AGENTS.md')]];
+  const claude = path.join(root, 'CLAUDE.md');
+  /* CLAUDE.md, который уже подключает AGENTS.md, второй копии правила не получает */
+  if (fs.existsSync(claude) && !/^@AGENTS\.md\s*$/m.test(fs.readFileSync(claude, 'utf8'))) list.push(['Claude Code', claude]);
+  if (fs.existsSync(path.join(root, 'GEMINI.md'))) list.push(['Gemini CLI', path.join(root, 'GEMINI.md')]);
+  return list;
+}
+const DESIGN = {
+  html: 'Mockups are HTML files in the repository: open them in FrontKick as they are.',
+  app: 'Review screens of the running app through FrontKick (`target.origin`), so the person sees the real state.',
+  figma: 'The person designs in Figma; FrontKick reviews HTML, so build an HTML mockup of the frame or open the running app before asking.',
+  other: ''
+};
+function ruleBlock(use, design) {
+  const L = [BEGIN, '## Design review: FrontKick', ''];
+  if (use === 'always') {
+    L.push(`- After a noticeable interface change (a mockup, a screen, layout, styles, interface copy) and whenever the person should choose between design options, show it in FrontKick instead of describing it in chat. Follow the frontkick skill: ${SKILL_MD}`);
+    L.push('- Skip trifles: a typo, a single margin, a change with no visible result.');
+  } else {
+    L.push(`- Open FrontKick only when the person asks for it ("frontkick", "open the review", "show me the design"); otherwise discuss design in chat. Instructions: the frontkick skill, ${SKILL_MD}`);
+  }
+  for (const d of design) if (DESIGN[d]) L.push('- ' + DESIGN[d]);
+  L.push(END);
+  return L.join('\n');
+}
+function putBlock(file, block) {
+  const old = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+  const a = old.indexOf(BEGIN), b = old.indexOf(END);
+  let next;
+  if (a >= 0 && b > a) next = old.slice(0, a) + (block || '') + old.slice(b + END.length);
+  else if (!block) return false;
+  else next = (old.trim() ? old.replace(/\s*$/, '\n\n') : '') + block + '\n';
+  if (!block) next = next.replace(/\n{3,}/g, '\n\n').replace(/\s*$/, '\n');
+  if (next === old) return false;
+  /* файл, в котором было только правило, уходит вместе с ним */
+  if (!block && !next.trim()) { fs.rmSync(file); return true; }
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, next);
+  return true;
+}
+if (cmd === 'install') {
+  /* ссылки на эту папку из папок навыков установленных агентов */
+  const spots = [['Claude Code', path.join(HOME, '.claude')], ['Codex', path.join(HOME, '.codex')]].filter(([, dir]) => fs.existsSync(dir));
+  if (!spots.length) console.log('No Claude Code or Codex folder found in your home folder. Put this folder into your agent\'s skills folder, or run setup: the rule it writes points to ' + SKILL_MD);
+  for (const [agent, dir] of spots) {
+    const link = path.join(dir, 'skills', 'frontkick');
+    let real = null; try { real = fs.realpathSync(link); } catch { /* нет такой */ }
+    if (real === fs.realpathSync(HERE)) { console.log(`LINKED=${link}  ${agent}: already installed`); continue; }
+    if (real || fs.existsSync(link)) { console.log(`SKIPPED=${link}  ${agent}: something else is there, left as is`); continue; }
+    fs.mkdirSync(path.dirname(link), { recursive: true });
+    fs.symlinkSync(HERE, link, 'dir');
+    console.log(`LINKED=${link}  ${agent}`);
+  }
+  const p = prefs();
+  console.log(p.use ? `SETUP=${p.use}  Already set up; to change it, ask your agent to "set up frontkick".` : 'SETUP=none  Next: ask your agent to "set up frontkick". It asks how you work on design and when to open FrontKick.');
+  process.exit(0);
+}
+if (cmd === 'setup') {
+  const args = process.argv.slice(3), has = n => args.includes('--' + n), val = n => { const i = args.indexOf('--' + n); return i >= 0 ? args[i + 1] : undefined; };
+  const p = prefs(), scope = val('scope') || p.scope || 'global', root = path.resolve(val('root') || p.root || '.');
+  if (!['global', 'project'].includes(scope)) die('--scope is global or project', 2);
+  if (has('status')) {
+    console.log(p.use ? `SETUP=${p.use} scope=${p.scope}${p.scope === 'project' ? ' root=' + p.root : ''} design=${(p.design || []).join(',') || '-'}` : 'SETUP=none  Not set up: ask the person (see "Setup" in SKILL.md), then run setup --use.');
+    for (const [agent, file] of ruleTargets(scope, root)) if (fs.existsSync(file) && fs.readFileSync(file, 'utf8').includes(BEGIN)) console.log(`RULE=${file}  ${agent}`);
+    process.exit(0);
+  }
+  if (has('remove')) {
+    for (const [agent, file] of ruleTargets(scope, root)) if (putBlock(file, '')) console.log(`REMOVED=${file}  ${agent}`);
+    delete p.use; delete p.scope; delete p.root; delete p.design;
+    fs.mkdirSync(path.dirname(PREFS), { recursive: true }); fs.writeFileSync(PREFS, JSON.stringify(p, null, 2) + '\n');
+    console.log('SETUP=none');
+    process.exit(0);
+  }
+  const use = val('use');
+  if (!['always', 'ask'].includes(use)) die('setup needs --use always|ask (or --status, --remove)', 2);
+  const design = (val('design') || '').split(',').map(x => x.trim()).filter(x => x in DESIGN);
+  const targets = ruleTargets(scope, root);
+  if (!targets.length) die('No agent folder found in your home folder (~/.claude, ~/.codex, ~/.gemini). Use --scope project --root <project root>.');
+  /* смена области: правило из прежнего места убирается, чтобы не осталось двух */
+  if (p.use && (p.scope !== scope || (scope === 'project' && p.root !== root))) for (const [, file] of ruleTargets(p.scope, p.root || '.')) putBlock(file, '');
+  const block = ruleBlock(use, design);
+  for (const [agent, file] of targets) console.log((putBlock(file, block) ? 'WROTE=' : 'UNCHANGED=') + file + '  ' + agent);
+  Object.assign(p, { use, scope, design, setupAt: new Date().toISOString() }); if (scope === 'project') p.root = root; else delete p.root;
+  fs.mkdirSync(path.dirname(PREFS), { recursive: true }); fs.writeFileSync(PREFS, JSON.stringify(p, null, 2) + '\n');
+  console.log(`SETUP=${use} scope=${scope}`);
+  console.log('Other agents: paste this rule into their instructions file.\n' + block);
+  process.exit(0);
+}
 
 /* ---------- команды агента: говорят с уже поднятым сервером ---------- */
 async function call(route, { method = 'GET', body, timeout } = {}) {
@@ -134,6 +235,7 @@ if (cmd === 'new') {
   if (!flag('no-browser')) spawn(process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'explorer' : 'xdg-open', [url], { detached: true, stdio: 'ignore' }).unref();
   console.log('REVIEW_URL=' + url);
   console.log('Next: frontkick.mjs wait ' + reviewArg + '  (returns when the person presses "Send to agent")');
+  if (!prefs().use) console.log('SETUP=none  First run: after this review, ask the person when to open FrontKick (see "Setup" in SKILL.md).');
 } else if (cmd === 'wait') {
   const until = Date.now() + Number(opt('timeout', '0')) * 1000;
   for (;;) {

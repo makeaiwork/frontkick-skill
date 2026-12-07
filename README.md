@@ -2,18 +2,18 @@
 
 # FrontKick
 
-FrontKick is a skill for Claude Code and Codex that runs a local design review in your browser. After the agent changes an interface (an HTML mockup, a screen of a running app, layout, styles or copy), it opens a review panel next to the result, asks you the questions that need your decision, and gets your answers back in the same session.
+FrontKick is an agent skill for Claude Code, Codex and other coding agents that runs a local design review in your browser. After the agent changes an interface (an HTML mockup, a screen of a running app, layout, styles or copy), it opens a review panel next to the result, asks the questions that need your decision, and gets your answers back in the same session.
 
 ![The FrontKick panel next to a pricing page mockup: the agent's question with three options, the recommended one marked](assets/screenshots/questions.png)
 
 ## How it works
 
-1. The agent opens the panel next to your mockup or running app. The panel lists what changed and the agent's questions, each with options and a recommended choice.
+1. The agent opens the panel next to your mockup or running app. The panel lists what changed and the agent's questions, each with options and the agent's recommendation first.
 2. You answer the questions, pin comments to elements, outline areas, and edit text in place.
-3. "Send to agent" returns your feedback into the agent session as text and JSON.
-4. The agent makes changes and sends the next round to the same tab, until you accept the result. While it works, you can send a follow-up with more comments.
+3. The round arrow sends your feedback back into the agent session as text and JSON. Pick the outcome next to it: send to the agent, approve as is, or ask to redo from scratch.
+4. The agent works on it and sends the next round to the same tab, until you approve the result.
 
-Answer the agent's questions. Each option can switch the mockup to show itself (the eye button), and the agent marks the option it recommends.
+Each option can switch the mockup to show itself (the eye button). Questions you have not answered stay marked, and the arrow stays gray until you answer them or send anyway.
 
 ![A question about which billing to show first, with two comments already left on the page](assets/screenshots/review.png)
 
@@ -21,27 +21,34 @@ Pin a comment to any element or outline an area. Your comments are numbered on t
 
 ![Pinning a comment to the Talk to sales button](assets/screenshots/comment.png)
 
+While the agent works, its steps appear above the field and a thin ring runs around the arrow. You can keep reviewing and send a follow-up: more comments, answers to skipped questions, or a line of text.
+
+![The agent at work: its steps above the field, a follow-up already sent, and the next one being typed](assets/screenshots/working.png)
+
+The view menu (the FrontKick logo) puts the panel on the left or right, beside the mockup or over it, switches the panel theme, hides the pros and cons of options if you find them too long, and lists the keyboard shortcuts (press `?`). When you hide pros and cons, the agent stops writing them.
+
 ## Install
 
-Claude Code:
+Clone the folder anywhere and run the installer:
 
 ```sh
-git clone https://github.com/makeaiwork/frontkick-skill ~/.claude/skills/frontkick
+git clone https://github.com/makeaiwork/frontkick-skill ~/frontkick-skill
+node ~/frontkick-skill/frontkick.mjs install
 ```
 
-Codex:
+`install` links the folder into the skills folders of the agents it finds: `~/.claude/skills/frontkick` for Claude Code and `~/.codex/skills/frontkick` for Codex. Then ask your agent to **"set up frontkick"**.
 
-```sh
-git clone https://github.com/makeaiwork/frontkick-skill ~/.codex/skills/frontkick
-```
+Other agents that support Agent Skills (`SKILL.md`): put or link the folder into that agent's skills folder. Agents without skills support follow the rule that setup writes into `AGENTS.md`: it points to the full path of `SKILL.md`.
 
-Or, to share one copy between both, symlink the same folder:
+## Setup
 
-```sh
-ln -s ~/.claude/skills/frontkick ~/.codex/skills/frontkick
-```
+On the first run the agent asks you three questions:
 
-Then ask the agent to "open frontkick" or "review the design", or just let it open the panel after a noticeable interface change.
+- **When to open FrontKick:** always, after noticeable design changes and whenever you choose between design options, or only when you ask.
+- **Where this applies:** all your projects, or only this one.
+- **Where your design lives:** HTML mockups in the repository, the running app, Figma. FrontKick reviews HTML, so for Figma the agent builds an HTML mockup of the frame first.
+
+It then writes a short rule into your agents' instruction files: `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md` and `~/.gemini/GEMINI.md` for all projects, or the project's `AGENTS.md` (and `CLAUDE.md` or `GEMINI.md` when present) for one project. The rule sits between `<!-- frontkick:start -->` and `<!-- frontkick:end -->`; the rest of the file is not touched. Ask the agent to set up FrontKick again to change your answers; `frontkick.mjs setup --remove` takes the rule out.
 
 ## Requirements
 
@@ -49,21 +56,25 @@ Node 18 or newer. No dependencies.
 
 ## Privacy and security
 
-Everything stays on your machine. The server binds to `127.0.0.1` only (ports 4400–4499) and rejects requests with any other `Host` header. The files of a review live in `<project>/.frontkick/<id>/`; add `.frontkick/` to `.gitignore` (the `new` command does this for you in a git repository).
+Everything stays on your machine. The server binds to `127.0.0.1` only (ports 4400–4499) and rejects requests with any other `Host` header. The files of a review live in `<project>/.frontkick/<id>/`; add `.frontkick/` to `.gitignore` (the `new` command does this for you in a git repository). Your preferences are in `~/.config/frontkick/prefs.json`.
 
 ## Languages
 
-The panel UI is available in Russian and English and follows the language you write to the agent in. The agent sets `"lang"` in `review.json`; without it the panel uses the browser language. For other languages the panel falls back to English, while the agent's questions stay in your language.
+The panel UI is available in English and Russian and follows the language you write to the agent in. The agent sets `"lang"` in `review.json`; without it the panel uses the browser language. For other languages the panel falls back to English, while the agent's questions stay in your language.
 
 ## CLI reference
 
-The agent runs these commands; you normally do not need them.
+The agent runs these commands; you normally need only `install`.
 
 | Command | What it does |
 | --- | --- |
+| `frontkick.mjs install` | Link the folder into the skills folders of Claude Code and Codex |
+| `frontkick.mjs setup --status` | Show how FrontKick is set up and where the rule is |
+| `frontkick.mjs setup --use always\|ask [--scope global\|project] [--root <dir>] [--design html,app,figma]` | Write the "when to open FrontKick" rule into the agents' instruction files |
+| `frontkick.mjs setup --remove` | Take the rule out |
 | `frontkick.mjs new <project root> <id>` | Create the review folder `<root>/.frontkick/<id>/`, kept out of git |
 | `frontkick.mjs open <review.json> [--port N] [--no-browser] [--fresh]` | Start the review server and open the tab |
-| `frontkick.mjs wait <review.json> [--timeout sec] [--again]` | Wait for "Send to agent", print the answers |
+| `frontkick.mjs wait <review.json> [--timeout sec] [--again]` | Wait for the person to send, print the answers |
 | `frontkick.mjs round <review.json> <round.json> [--amend]` | Next round: the agent's replies, new questions; `--amend` replaces the current round until the person sends it |
 | `frontkick.mjs note <review.json> "text"` | A "what I'm doing now" line in the tab |
 | `frontkick.mjs status <review.json>` | Where the review is now |

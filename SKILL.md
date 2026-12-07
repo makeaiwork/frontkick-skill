@@ -1,6 +1,6 @@
 ---
 name: frontkick
-description: Local design review in the browser. After a noticeable interface change (HTML mockup, a screen of a running app, layout, styles, interface copy) the agent opens the FrontKick panel next to the mockup; the person answers the agent's questions, pins comments to places, outlines areas, edits text in place and presses "Send to agent"; the agent gets the answers and continues. Use after every noticeable design change, when choosing between design options, and when the user says "frontkick", "open frontkick", "design review", "review the design", "show me the design", «frontkick», «покажи в frontkick», «открой ревью», «открой накопленные ревью». Not for trifles (a typo, a single margin) and not for changes with no visible result.
+description: Local design review in the browser. After a noticeable interface change (HTML mockup, a screen of a running app, layout, styles, interface copy) the agent opens the FrontKick panel next to the mockup; the person answers the agent's questions, pins comments to places, outlines areas, edits text in place and presses "Send to agent"; the agent gets the answers and continues. Use after every noticeable design change, when choosing between design options, and when the user says "frontkick", "open frontkick", "design review", "review the design", "show me the design", «frontkick», «покажи в frontkick», «открой ревью», «открой накопленные ревью»; also "set up frontkick", «настрой frontkick» (the setup interview). Not for trifles (a typo, a single margin) and not for changes with no visible result.
 ---
 
 # FrontKick: design review in the browser
@@ -18,13 +18,30 @@ The panel UI is shown in the user's language.
 - Built-in UI languages: Russian and English. For other languages the panel chrome falls back to English, while your content stays in the user's language.
 - The person's answers come back verbatim, in whatever language they wrote them. CLI output (tokens, headings of the feedback text, messages) is in English.
 
+## Setup
+
+Run it when `install`, `open` or `setup --status` prints `SETUP=none`, and when the person asks to "set up frontkick" or to change when it opens. If `SETUP=none` comes from `open`, finish the current review first, then ask.
+
+1. Ask the person, in their language, in one go (use your question tool if you have one; your recommendation goes first):
+   - **When should I open FrontKick?** "Always: after noticeable design changes and when you choose between design options" (recommended), or "Only when I ask".
+   - **Where does this apply?** "All my projects" (recommended), or "Only this project".
+   - **Where does your design live?** Several answers: "HTML mockups in the repository", "The running app", "Figma", "Other". FrontKick reviews HTML; for Figma you build an HTML mockup of the frame or open the running app.
+2. Write the answer: `node FK setup --use always|ask --scope global|project [--root <project root>] --design html,app,figma`.
+   - `global` writes the rule into the instruction files of the agents installed on this machine: `~/.claude/CLAUDE.md` (Claude Code), `~/.codex/AGENTS.md` (Codex), `~/.gemini/GEMINI.md` (Gemini CLI).
+   - `project` writes it into `<root>/AGENTS.md` (Codex, Cursor and other agents that read it), and into `CLAUDE.md` and `GEMINI.md` of the project when they exist (a `CLAUDE.md` that already includes `@AGENTS.md` is skipped).
+   - The rule sits between `<!-- frontkick:start -->` and `<!-- frontkick:end -->`, and the rest of each file stays as it was. Running `setup` again replaces the rule; moving it from global to project or back removes it from the old place. Do not edit the rule by hand.
+   - The output lists each file (`WROTE=`, `UNCHANGED=`) and prints the rule for agents it does not know: tell the person where it went.
+3. `node FK setup --status` shows the saved choice and where the rule is; `node FK setup --remove` takes the rule out (a file that held only the rule is deleted).
+
+The choice is stored with the other preferences in `~/.config/frontkick/prefs.json`.
+
 ## When to open
 
 - After every noticeable design change: a new or reworked screen, block, state, layout, interface copy.
 - When there is a fork the person decides: layout options, behaviour, wording.
 - When the person asks to show it, to open a review, or names frontkick.
 
-Do not open it for a trifle (a typo, a single margin, renaming a class) or when there is no visible result.
+Do not open it for a trifle (a typo, a single margin, renaming a class) or when there is no visible result. If the person chose "Only when I ask" in setup (`SETUP=ask`), open it only when they ask.
 
 Ask as many questions per round as there are decisions that really belong to the person: there is no limit on their number (the tool owner's decision). When there are more than eight questions, give them a `group` by screen or topic.
 
