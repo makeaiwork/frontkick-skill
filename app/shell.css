@@ -349,3 +349,50 @@ button.step[aria-current='true'] { white-space: normal; }
 .pop .gh-link:hover { background: var(--well); color: var(--fg); }
 .pop .gh-link:focus-visible { outline: 2px solid var(--acc); outline-offset: 1px; }
 .pop .gh-link .i { fill: currentColor; stroke: none; }
+
+/* меню вида: значки в переключателях, плюсы и минусы переключателем, клавиши свёрнуты */
+.seg button .i { width: 15px; height: 15px; }
+.i .fill { fill: currentColor; fill-opacity: .35; }
+.i .fill.solid { fill-opacity: .55; }
+.mi.tg .pc { display: inline-flex; justify-content: center; gap: 1px; width: 16px; font-size: 12px; font-weight: 700; line-height: 1; }
+.mi.tg .pc b { color: var(--acc); }
+.mi.tg .pc b.c { color: #f87171; }
+.mi.tg[aria-checked='false'] .pc b { color: var(--fg3); }
+.mi .track { position: relative; flex: none; width: 30px; height: 18px; margin-left: auto; border-radius: 9px; background: var(--line-2); transition: background .16s; }
+.mi .knob { position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, .35); transition: translate .16s; }
+.mi[aria-checked='true'] .track { background: var(--acc-btn); }
+.mi[aria-checked='true'] .knob { translate: 12px 0; }
+.mi.kd .kh { margin-left: auto; }
+.mi.kd .kh kbd { display: inline-block; min-width: 18px; padding: 3px 4px; border-radius: 5px; background: var(--well); box-shadow: inset 0 0 0 1px var(--line-2); color: var(--fg2); font: 600 11px/1 var(--font); text-align: center; }
+.mi.kd .i.ch { width: 14px; height: 14px; transition: rotate .15s; }
+.mi.kd[aria-expanded='true'] .i.ch { rotate: 90deg; }
+@media (prefers-reduced-motion: reduce) { .mi .knob, .mi .track, .mi.kd .i.ch { transition: none; } }
+
+/* отправка кругом со стрелкой: итог мелким выбором слева; серая, пока есть вопросы без ответа */
+.vsel { display: inline-flex; align-items: center; gap: 3px; height: 28px; margin-right: 6px; padding: 0 6px 0 9px; border: 0; border-radius: 8px; background: none; color: var(--fg2); font-size: 12.5px; font-weight: 550; white-space: nowrap; }
+.vsel .i { width: 14px; height: 14px; color: var(--fg3); }
+.vsel:hover, .vsel[aria-expanded='true'] { background: var(--well); color: var(--fg); }
+.arr { position: relative; display: grid; flex: none; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%; background: var(--acc-btn); color: var(--on-acc); transition: background .15s, color .15s; }
+.arr .i { width: 17px; height: 17px; stroke-width: 2.2; }
+.arr:hover { background: var(--acc-btn-h); }
+.arr.wait { background: var(--line-2); color: var(--fg); }
+.arr.wait:hover { background: color-mix(in srgb, var(--fg) 22%, var(--line-2)); }
+.arr[data-v='reject'] { background: var(--bad); color: #fff; }
+.arr:disabled { background: var(--line-2); color: var(--fg3); cursor: default; }
+.arr:focus-visible, .vsel:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+/* пока агент работает: ободок бежит по краю стрелки, как контур тоста в DingDone */
+.orb { position: relative; display: grid; flex: none; place-items: center; width: 34px; height: 34px; margin: -2px -2px -2px 0; }
+.orb .arr { width: 28px; height: 28px; }
+.orb .arr .i { width: 16px; height: 16px; }
+.orbit { position: absolute; inset: 0; width: 34px; height: 34px; overflow: visible; pointer-events: none; }
+.orbit circle { fill: none; stroke-width: 1.75; }
+.orbit .track { stroke: color-mix(in srgb, var(--fg) 9%, transparent); }
+.orbit .run { stroke: var(--ag); stroke-linecap: round; stroke-dasharray: 26 100; transform-origin: 17px 17px; animation: fk-orbit 1.4s linear infinite; }
+@keyframes fk-orbit { to { transform: rotate(1turn); } }
+.steps.wk { margin: 0 2px 2px 4px; }
+.steps.wk .now .dot { background: var(--ag); box-shadow: 0 0 0 1.5px var(--ag); }
+.steps.wk .now .step { color: var(--fg); }
+.steps.wk .step { color: var(--fg2); font-size: 12.5px; line-height: 18px; white-space: normal; overflow-wrap: anywhere; }
+.steps.wk .xs .dot { background: var(--me-fill); box-shadow: 0 0 0 1.5px var(--me-fill); }
+.pf.wk { display: grid; gap: 10px; }
+@media (prefers-reduced-motion: reduce) { .orbit .run { animation: none; stroke-dasharray: none; opacity: .6; } .arr, .vsel { transition: none; } }

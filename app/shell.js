@@ -53,6 +53,14 @@
     copy: '<rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5v-2a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2"/>',
     download: '<path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 19.5h14"/>',
     send: '<path d="M12 19V5.5M6 11l6-6 6 6"/>',
+    left: '<rect x="3.5" y="5" width="17" height="14" rx="2.5"/><path d="M9.5 5v14"/>',
+    right: '<rect x="3.5" y="5" width="17" height="14" rx="2.5"/><path d="M14.5 5v14"/>',
+    beside: '<rect x="3" y="5" width="11" height="14" rx="2"/><rect x="16.5" y="5" width="4.5" height="14" rx="1.5" class="fill"/>',
+    over: '<rect x="3" y="5" width="18" height="14" rx="2"/><rect x="12.5" y="8" width="5.5" height="8" rx="1.2" class="fill solid"/>',
+    sun: '<circle cx="12" cy="12" r="3.8"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4"/>',
+    moon: '<path d="M19.5 14.5A7.5 7.5 0 0 1 9.5 4.5a7.5 7.5 0 1 0 10 10z"/>',
+    kbd: '<rect x="3" y="6" width="18" height="12" rx="2.5"/><path d="M7 10h.01M10.5 10h.01M14 10h.01M17 10h.01M8 14h8"/>',
+    chevr: '<path d="m9.5 6.5 5.5 5.5-5.5 5.5"/>',
     round: '<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4h-4"/>',
     grip: '<path d="M7.5 10h.01M12 10h.01M16.5 10h.01M7.5 14h.01M12 14h.01M16.5 14h.01" stroke-width="2.6"/>',
     q: '<rect x="4" y="4" width="16" height="16" rx="4.5"/><text x="12" y="16.2" text-anchor="middle" fill="currentColor" stroke="none" font-size="11.5" font-weight="700" font-family="system-ui, sans-serif">?</text>'
@@ -625,21 +633,26 @@
       `<button type="button" data-act="group" data-group="${g}" aria-pressed="${d.group === g}" aria-label="${GROUPS[g]}" data-tip="${GROUPS[g]}">${I(g)}</button>`).join('') + '</div>' +
       `<button type="button" class="size" data-act="devices" aria-haspopup="menu" aria-expanded="false" aria-label="${t('screen_size')}">${I('chev')}</button></div>`;
   }
+  // итог отправки: короткая подпись у выбора, полное название в подсказке стрелки, значок на стрелке
+  const VERDICT_ICON = { changes: 'send', approve: 'check', reject: 'back' };
   function footHtml() {
     if (S.status === 'working') {
       const sent = S.sent || {};
-      return '<footer class="pf"><div class="work"><div class="work-h"><span class="spin"></span>' + (S.delivered ? t('agent_working') : t('agent_waiting')) + '</div>' +
-        (S.progress.length ? '<ul class="steps">' + S.progress.map((p, i) => `<li class="${i < S.progress.length - 1 ? 'done' : ''}"><span class="dot"></span><div class="step">${esc(p.text)}</div></li>`).join('') + '</ul>' : '') +
-        (sent.extras || []).filter(x => (x.text || '').trim()).map(x => `<small class="xs">${t('extra_at', { time: hhmm(x.at), text: esc(x.text.trim()) })}</small>`).join('') +
-        `<small>${t('sent_at', { time: hhmm(sent.sentAt) })}</small></div>` +
+      /* шаги агента над полем: последний — то, что идёт сейчас; досланное — своими строками */
+      const steps = S.progress.length ? S.progress.map(p => p.text) : [S.delivered ? t('agent_working') : t('agent_waiting')];
+      return '<footer class="pf wk"><ul class="steps wk">' + steps.map((p, i) => `<li class="${i < steps.length - 1 ? 'done' : 'now'}"><span class="dot"></span><div class="step">${esc(p)}</div></li>`).join('') +
+        (sent.extras || []).filter(x => (x.text || '').trim()).map(x => `<li class="xs"><span class="dot"></span><div class="step">${t('extra_at', { time: hhmm(x.at), text: esc(x.text.trim()) })}</div></li>`).join('') + '</ul>' +
         `<div class="cmp"><textarea class="fld bare" rows="1" data-in="xt" placeholder="${t('ph_extra')}" aria-label="${t('extra_send')}">${esc(X.text)}</textarea>` +
-        `<div class="row"><span class="xn"></span><span class="grow"></span><span class="send solo"><button type="button" class="go" data-act="extra" data-tip="${t('extra_send')}" data-key="⌘↵">${t('extra_send')}</button></span></div></div></footer>`;
+        `<div class="row"><span class="xn"></span><span class="grow"></span><span class="orb" role="status" aria-label="${S.delivered ? t('agent_working') : t('agent_waiting')}">` +
+        '<svg class="orbit" viewBox="0 0 34 34" aria-hidden="true"><circle class="track" cx="17" cy="17" r="15.5"/><circle class="run" cx="17" cy="17" r="15.5" pathLength="100"/></svg>' +
+        `<button type="button" class="arr" data-act="extra" aria-label="${t('extra_send')}" data-tip="${t('extra_send')}" data-key="⌘↵">${I('send')}</button></span></div></div></footer>`;
     }
     if (S.status === 'approved') return `<footer class="pf"><div class="work"><div class="work-h">${I('done')}${t('accepted_at', { time: hhmm((S.sent || {}).sentAt) })}</div></div></footer>`;
     const v = D.verdict || 'changes', label = t('v_' + v);
     return `<footer class="pf"><div class="cmp"><textarea class="fld bare" rows="1" data-in="overall" placeholder="${t('ph_overall')}" aria-label="${t('overall_comment')}">${esc(D.overall)}</textarea>` +
-      `<div class="row"><span class="stat"></span><span class="saved" role="status"></span><span class="grow"></span><span class="send${v === 'reject' ? ' bad' : ''}"><button type="button" class="go" data-act="send" data-tip="${label}" data-key="⌘↵">${label}</button>` +
-      `<button type="button" class="more" data-act="verdict" aria-haspopup="menu" aria-expanded="false" aria-label="${t('other_verdict')}">${I('chev')}</button></span></div></div></footer>`;
+      `<div class="row"><span class="stat"></span><span class="saved" role="status"></span><span class="grow"></span>` +
+      `<button type="button" class="vsel" data-act="verdict" aria-haspopup="menu" aria-expanded="false" aria-label="${t('other_verdict')}">${t('vs_' + v)}${I('chev')}</button>` +
+      `<button type="button" class="arr" data-act="send" data-v="${v}" aria-label="${label}" data-tip="${label}" data-key="⌘↵">${I(VERDICT_ICON[v])}</button></div></div></footer>`;
   }
   let allChanges = false;
   function draw() {
@@ -711,6 +724,8 @@
       const back = Object.values(D.reopened).filter(t => (t || '').trim()).length;
       stat.innerHTML = [notes ? tn('comments_n', notes) : '', back ? tn('backs_n', back) : ''].filter(Boolean).join(', ');
     }
+    const arr = panel.querySelector('.arr[data-act="send"]');
+    if (arr) arr.classList.toggle('wait', done < all && (D.verdict || 'changes') === 'changes');
     const rq = rail.querySelector('[data-n="q"]'), rn = rail.querySelector('[data-n="n"]');
     if (rq) rq.textContent = all ? `${done}/${all}` : ''; if (rn) rn.textContent = notes;
   }
@@ -745,9 +760,10 @@
     if (k === 'set-verdict') { D.verdict = b.dataset.v; changed(); closeMenu(); return draw(); }
     if (k === 'set-device') { UI.device = id; UI.last[device().group] = id; keepUI(); closeMenu(); draw(); return toast(t('screen_toast', { screen: deviceText() })); }
     if (k === 'set') { UI[b.dataset.k] = b.dataset.v; keepUI(); draw(); menu(panel.querySelector('[data-act="menu"]'), viewMenu(), true); return pop.querySelector(`[data-k="${b.dataset.k}"][data-v="${b.dataset.v}"]`)?.focus(); }
+    if (k === 'keys') { keysOpen = !keysOpen; return viewMenuAt('[data-act="keys"]'); }
     if (k === 'pros') {
       const on = b.dataset.v === 'true'; if (pros() === on) return;
-      showPros(on); pop.querySelector(`[data-act="pros"][data-v="${on}"]`)?.focus();
+      showPros(on); pop.querySelector('[data-act="pros"]')?.focus();
       return fetch(API + 'prefs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ pros: on }) })
         .then(r => { if (!r.ok) throw 0; return r.json(); }).then(v => { if (v && v.prefs) S.prefs = v.prefs; })
         .catch(() => { showPros(!on); toast(t('pros_fail')); });
@@ -774,18 +790,23 @@
   /* плюсы и минусы у вариантов: настройка человека на все ревью, хранит сервер, агент её видит (PROS=off) */
   const pros = () => !S || !S.prefs || S.prefs.pros !== false;
   // меняет настройку и перерисовывает панель и открытое меню вида, чтобы выбор в меню совпадал с панелью
-  function showPros(on) { S.prefs = Object.assign({}, S.prefs, { pros: on }); draw(); if (!pop.hidden && menuFor === 'menu') menu(panel.querySelector('[data-act="menu"]'), viewMenu(), true); }
-  function prosSeg() { return '<div class="seg" role="group"><span class="thumb"></span>' + [[true, t('pros_show')], [false, t('pros_hide')]].map(([v, l]) => `<button type="button" data-act="pros" data-v="${v}" aria-pressed="${pros() === v}">${l}</button>`).join('') + '</div>'; }
-  function seg(key, items) { return `<div class="seg" role="group"><span class="thumb"></span>` + items.map(([v, t]) => `<button type="button" data-act="set" data-k="${key}" data-v="${v}" aria-pressed="${UI[key] === v}">${t}</button>`).join('') + '</div>'; }
+  function showPros(on) { S.prefs = Object.assign({}, S.prefs, { pros: on }); draw(); if (!pop.hidden && menuFor === 'menu') viewMenuAt(); }
+  function seg(key, items, label) { return `<div class="seg" role="group"${label ? ` aria-label="${label}"` : ''}><span class="thumb"></span>` + items.map(([v, t, ic]) => `<button type="button" data-act="set" data-k="${key}" data-v="${v}" aria-pressed="${UI[key] === v}">${ic ? I(ic) : ''}${t}</button>`).join('') + '</div>'; }
+  // горячие клавиши в меню вида свёрнуты в строку; «?» открывает меню с ними
+  let keysOpen = false;
+  const KEYS = [[['J', 'K'], 'key_list'], [['N'], 'key_next'], [['1', '2', '3'], 'key_pick'], [['C', 'A', 'T'], 'key_tools'], [['F'], 'key_frames'], [['\\'], 'key_fold'], [['⌘', '↵'], 'key_send']];
   function viewMenu() {
     return `<div class="brand"><img src="logo.svg" alt="" width="20" height="20"><b>FrontKick</b>${S.version ? `<small>${esc(S.version)}</small>` : ''}` +
-      (S.repo ? `<a class="gh-link" href="${esc(S.repo)}" target="_blank" rel="noopener noreferrer">${I('github')}GitHub</a>` : '') + '</div>' + seg('side', [['left', t('side_left')], ['right', t('side_right')]]) + seg('mode', [['dock', t('mode_dock')], ['float', t('mode_float')]]) +
-      `<h3>${t('theme')}</h3>` + seg('theme', [['auto', t('theme_auto')], ['light', t('theme_light')], ['dark', t('theme_dark')]]) +
-      (S && S.prefs ? `<h3>${t('pros')}</h3>` + prosSeg() : '') + '<hr>' +
+      (S.repo ? `<a class="gh-link" href="${esc(S.repo)}" target="_blank" rel="noopener noreferrer">${I('github')}GitHub</a>` : '') + '</div>' +
+      `<h3>${t('side')}</h3>` + seg('side', [['left', t('side_left'), 'left'], ['right', t('side_right'), 'right']], t('side')) +
+      `<h3>${t('mode')}</h3>` + seg('mode', [['dock', t('mode_dock_s'), 'beside'], ['float', t('mode_float_s'), 'over']], t('mode')) +
+      `<h3>${t('theme')}</h3>` + seg('theme', [['auto', t('theme_auto_s'), 'desktop'], ['light', t('theme_light'), 'sun'], ['dark', t('theme_dark'), 'moon']], t('theme')) + '<hr>' +
+      (S && S.prefs ? `<button type="button" class="mi tg" role="switch" aria-checked="${pros()}" data-act="pros" data-v="${!pros()}"><span class="pc" aria-hidden="true"><b>+</b><b class="c">−</b></span><span>${t('pros')}</span><span class="track"><span class="knob"></span></span></button>` : '') +
       `<button type="button" class="mi" data-act="copy">${I('copy')}${t('copy_answers')}</button><button type="button" class="mi" data-act="download">${I('download')}${t('download_json')}</button><hr>` +
-      `<div class="keys"><span><kbd>J</kbd><kbd>K</kbd></span><span>${t('key_list')}</span><span><kbd>N</kbd></span><span>${t('key_next')}</span><span><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd></span><span>${t('key_pick')}</span>` +
-      `<span><kbd>C</kbd><kbd>A</kbd><kbd>T</kbd></span><span>${t('key_tools')}</span><span><kbd>F</kbd></span><span>${t('key_frames')}</span><span><kbd>\\</kbd></span><span>${t('key_fold')}</span><span><kbd>⌘</kbd><kbd>↵</kbd></span><span>${t('key_send')}</span></div>`;
+      `<button type="button" class="mi kd" data-act="keys" aria-expanded="${keysOpen}">${I('kbd')}<span>${t('keys')}</span><span class="kh"><kbd>?</kbd></span>${I('chevr', 'ch')}</button>` +
+      (keysOpen ? '<div class="keys">' + KEYS.map(([ks, l]) => `<span>${ks.map(x => `<kbd>${x}</kbd>`).join('')}</span><span>${t(l)}</span>`).join('') + '</div>' : '');
   }
+  function viewMenuAt(focus) { const a = panel.querySelector('[data-act="menu"]'); if (!a) return; menu(a, viewMenu(), true); if (focus) pop.querySelector(focus)?.focus(); }
   function deviceMenu() {
     return Object.keys(GROUPS).map(g => `<h3>${GROUPS[g]}</h3>` + DEVICES.filter(d => d.group === g).map(d =>
       `<button type="button" class="mi" role="menuitemradio" aria-checked="${d.id === UI.device}" data-act="set-device" data-id="${d.id}">${esc(d.name)}<small>${d.w ? d.w + ' × ' + d.h : ''}</small>${I('check', 'check')}</button>`).join('')).join('');
@@ -835,6 +856,7 @@
     else if (e.code === 'KeyF') { UI.frames = !UI.frames; keepUI(); dirty = true; draw(); }
     else if (tools[e.code]) setTool(tools[e.code] === tool ? 'look' : tools[e.code]);
     else if (e.code === 'Backslash') { UI.open = !UI.open; keepUI(); draw(); }
+    else if (e.key === '?' && panel.querySelector('[data-act="menu"]')?.offsetParent) { keysOpen = true; viewMenuAt('[data-act="keys"]'); }
     else if (/^Digit[1-9]$/.test(e.code) && cur && cur.kind === 'q') { const q = curItem(), i = +e.code.slice(5) - 1; if (q.options[i]) answer(q, i); }
     else hit = false;
     if (hit) { e.preventDefault(); e.stopPropagation(); }
