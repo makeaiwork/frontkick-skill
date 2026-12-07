@@ -377,7 +377,7 @@
     for (const g of document.querySelectorAll('.tools, .seg')) {
       const th = g.querySelector('.thumb'); if (!th) continue;
       const btns = [...g.querySelectorAll('button')], i = btns.findIndex(b => b.getAttribute('aria-pressed') === 'true');
-      const key = g.classList.contains('seg') ? 'm:' + btns[0].dataset.k : (g.closest('.rail') ? 'r:' : 'p:') + g.getAttribute('aria-label'), prev = thumbAt[key];
+      const key = g.classList.contains('seg') ? 'm:' + (btns[0].dataset.k || btns[0].dataset.act) : (g.closest('.rail') ? 'r:' : 'p:') + g.getAttribute('aria-label'), prev = thumbAt[key];
       g.dataset.on = String(i >= 0); g.style.setProperty('--n', btns.length);
       g.dataset.kind = btns[0].dataset.act === 'frames' ? 'ag' : i >= 0 && btns[i].dataset.tool && btns[i].dataset.tool !== 'look' ? 'mark' : 'look';
       const moved = prev != null && prev >= 0 && i >= 0 && prev !== i;
@@ -585,7 +585,7 @@
           '</span><span class="op-r">' + (k === rec && q.options.length > 1 ? `<span class="rec" role="img" aria-label="${t('rec_option')}" data-tip="${t('rec_option')}">${I('spark')}</span>` : '') +
           (o.view ? `<button type="button" class="eye" data-act="peek" data-q="${esc(q.id)}" data-i="${k}" aria-pressed="${!!seen}" aria-label="${t('show_in_mockup_x', { title: esc(o.title) })}" data-tip="${t('show_in_mockup')}">${I('eye')}</button>` : '') +
           '</span></div>' + (o.note ? `<span class="op-d">${esc(o.note)}</span>` : '') +
-          (o.pro || []).map(x => `<span class="op-pc"><b>+</b>${esc(x)}</span>`).join('') + (o.con || []).map(x => `<span class="op-pc con"><b>−</b>${esc(x)}</span>`).join('') + '</div></div>';
+          (pros() ? (o.pro || []).map(x => `<span class="op-pc"><b>+</b>${esc(x)}</span>`).join('') + (o.con || []).map(x => `<span class="op-pc con"><b>−</b>${esc(x)}</span>`).join('') : '') + '</div></div>';
       }).join('') + '</div>' +
         (edit || a.comment ? `<textarea class="fld" rows="1" data-in="qc" data-id="${esc(q.id)}" placeholder="${t('ph_own')}" aria-label="${t('q_comment', { n: i + 1 })}"${edit ? '' : ' readonly'}>${esc(a.comment || '')}</textarea>` : '') + '</div>';
     }
@@ -745,6 +745,13 @@
     if (k === 'set-verdict') { D.verdict = b.dataset.v; changed(); closeMenu(); return draw(); }
     if (k === 'set-device') { UI.device = id; UI.last[device().group] = id; keepUI(); closeMenu(); draw(); return toast(t('screen_toast', { screen: deviceText() })); }
     if (k === 'set') { UI[b.dataset.k] = b.dataset.v; keepUI(); draw(); menu(panel.querySelector('[data-act="menu"]'), viewMenu(), true); return pop.querySelector(`[data-k="${b.dataset.k}"][data-v="${b.dataset.v}"]`)?.focus(); }
+    if (k === 'pros') {
+      const on = b.dataset.v === 'true'; if (pros() === on) return;
+      showPros(on); pop.querySelector(`[data-act="pros"][data-v="${on}"]`)?.focus();
+      return fetch(API + 'prefs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ pros: on }) })
+        .then(r => { if (!r.ok) throw 0; return r.json(); }).then(v => { if (v && v.prefs) S.prefs = v.prefs; })
+        .catch(() => { showPros(!on); toast(t('pros_fail')); });
+    }
     if (k === 'copy') { closeMenu(); return copy(); }
     if (k === 'download') { closeMenu(); return download(); }
   }
@@ -764,11 +771,17 @@
 
   /* ---------- меню ---------- */
   let menuFor = null;
+  /* плюсы и минусы у вариантов: настройка человека на все ревью, хранит сервер, агент её видит (PROS=off) */
+  const pros = () => !S || !S.prefs || S.prefs.pros !== false;
+  // меняет настройку и перерисовывает панель и открытое меню вида, чтобы выбор в меню совпадал с панелью
+  function showPros(on) { S.prefs = Object.assign({}, S.prefs, { pros: on }); draw(); if (!pop.hidden && menuFor === 'menu') menu(panel.querySelector('[data-act="menu"]'), viewMenu(), true); }
+  function prosSeg() { return '<div class="seg" role="group"><span class="thumb"></span>' + [[true, t('pros_show')], [false, t('pros_hide')]].map(([v, l]) => `<button type="button" data-act="pros" data-v="${v}" aria-pressed="${pros() === v}">${l}</button>`).join('') + '</div>'; }
   function seg(key, items) { return `<div class="seg" role="group"><span class="thumb"></span>` + items.map(([v, t]) => `<button type="button" data-act="set" data-k="${key}" data-v="${v}" aria-pressed="${UI[key] === v}">${t}</button>`).join('') + '</div>'; }
   function viewMenu() {
     return `<div class="brand"><img src="logo.svg" alt="" width="20" height="20"><b>FrontKick</b>${S.version ? `<small>${esc(S.version)}</small>` : ''}` +
       (S.repo ? `<a class="gh-link" href="${esc(S.repo)}" target="_blank" rel="noopener noreferrer">${I('github')}GitHub</a>` : '') + '</div>' + seg('side', [['left', t('side_left')], ['right', t('side_right')]]) + seg('mode', [['dock', t('mode_dock')], ['float', t('mode_float')]]) +
-      `<h3>${t('theme')}</h3>` + seg('theme', [['auto', t('theme_auto')], ['light', t('theme_light')], ['dark', t('theme_dark')]]) + '<hr>' +
+      `<h3>${t('theme')}</h3>` + seg('theme', [['auto', t('theme_auto')], ['light', t('theme_light')], ['dark', t('theme_dark')]]) +
+      (S && S.prefs ? `<h3>${t('pros')}</h3>` + prosSeg() : '') + '<hr>' +
       `<button type="button" class="mi" data-act="copy">${I('copy')}${t('copy_answers')}</button><button type="button" class="mi" data-act="download">${I('download')}${t('download_json')}</button><hr>` +
       `<div class="keys"><span><kbd>J</kbd><kbd>K</kbd></span><span>${t('key_list')}</span><span><kbd>N</kbd></span><span>${t('key_next')}</span><span><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd></span><span>${t('key_pick')}</span>` +
       `<span><kbd>C</kbd><kbd>A</kbd><kbd>T</kbd></span><span>${t('key_tools')}</span><span><kbd>F</kbd></span><span>${t('key_frames')}</span><span><kbd>\\</kbd></span><span>${t('key_fold')}</span><span><kbd>⌘</kbd><kbd>↵</kbd></span><span>${t('key_send')}</span></div>`;

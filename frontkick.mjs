@@ -23,6 +23,7 @@ import { spawn, spawnSync } from 'node:child_process';
 const VERSION = '0.1.0';
 const REPO = 'https://github.com/makeaiwork/frontkick-skill';
 import { fileURLToPath } from 'node:url';
+import os from 'node:os';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const APP = path.join(HERE, 'app');
@@ -35,6 +36,15 @@ const REVIEW = path.resolve(reviewArg);
 const DIR = cmd === 'queue' || cmd === 'new' ? REVIEW : path.dirname(REVIEW);
 const F = { state: path.join(DIR, 'state.json'), draft: path.join(DIR, 'draft.json'), server: path.join(DIR, 'server.json') };
 const readJson = (file, def) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return def; } };
+/* настройки человека на все ревью и все порты: сейчас только «показывать плюсы и минусы у вариантов» */
+const PREFS = path.join(os.homedir(), '.config', 'frontkick', 'prefs.json');
+const prefs = () => Object.assign({ pros: true }, readJson(PREFS, {}));
+function savePrefs(next) {
+  const p = prefs();
+  if (typeof next.pros === 'boolean') p.pros = next.pros;
+  fs.mkdirSync(path.dirname(PREFS), { recursive: true }); fs.writeFileSync(PREFS, JSON.stringify(p, null, 2) + '\n');
+  return p;
+}
 const writeJson = (file, data) => { const tmp = file + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(data, null, 2)); fs.renameSync(tmp, file); };
 const die = (text, code = 1) => { console.error(text); process.exit(code); };
 
@@ -67,8 +77,11 @@ function lint(brief) {
     if ((q.title || '').length > TITLE_MAX) out.push(`question ${q.id}: title is ${q.title.length} chars, one line fits up to ${TITLE_MAX}; move the detail to text`);
     for (const o of q.options || []) if ((o.title || '').length > OPTION_MAX) out.push(`question ${q.id}: option "${o.title.slice(0, 24)}…" is ${o.title.length} chars, one line fits up to ${OPTION_MAX}; move the detail to note`);
   }
+  if (!prefs().pros && (brief.questions || []).some(q => (q.options || []).some(o => (o.pro || []).length || (o.con || []).length)))
+    out.push('the person hides pros and cons of options (PROS=off); leave out pro and con, put the key trade-off into note');
   for (const text of out) console.log('WARN ' + text);
-  if (out.length) console.log(`WARN=${out.length}  Fix the titles in the file; keeping them short matters more than keeping the wording.`);
+  if (out.length) console.log(`WARN=${out.length}  Fix the file; keeping titles short matters more than keeping the wording.`);
+  if (!prefs().pros) console.log('PROS=off  The person hides pros and cons: write options without pro and con.');
 }
 /* где ревью сейчас, по файлам на диске: сервер для этого не нужен */
 function stage(dir) {
@@ -182,7 +195,7 @@ function serve() {
   const save = () => { writeJson(F.state, state); push(); };
   /* версия панели: вкладка, открытая со старой версией, перезагружается сама */
   const build = () => Math.max(...fs.readdirSync(APP).map(name => fs.statSync(path.join(APP, name)).mtimeMs));
-  const view = () => ({ version: VERSION, repo: REPO, build: build(), id: review.id || path.basename(DIR), title: review.title || '', agent: review.agent || '', lang: review.lang || '', entry: target.entry || '', devices: review.devices || null,
+  const view = () => ({ prefs: prefs(), version: VERSION, repo: REPO, build: build(), id: review.id || path.basename(DIR), title: review.title || '', agent: review.agent || '', lang: review.lang || '', entry: target.entry || '', devices: review.devices || null,
     round: state.round, rev: current().rev || 0, status: state.status, delivered: current().delivered, brief: current().brief, sent: current().feedback, progress: state.progress,
     previous: state.rounds.length > 1 ? state.rounds[state.rounds.length - 2].feedback : null, draft: readJson(F.draft, null) });
 
@@ -209,6 +222,7 @@ function serve() {
     if (req.method !== 'GET' && from && new URL(from).host !== req.headers.host) return json(res, 403, { error: say('foreign') });
     if (route === 'ping') return json(res, 200, { ok: true });
     if (route === 'state') return json(res, 200, view());
+    if (route === 'prefs' && req.method === 'POST') { savePrefs(await body(req)); return json(res, 200, view()); }
     if (route === 'events') {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
       res.write('retry: 1500\n\n' + event()); streams.add(res); req.on('close', () => streams.delete(res)); return;
