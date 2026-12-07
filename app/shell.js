@@ -1,0 +1,930 @@
+/* Ревью дизайна: панель рядом с макетом. Макет открыт во фрейме с того же адреса, в его страницу ничего не вставляется:
+   рамки, метки и окно комментария рисуются здесь, поверх фрейма. Чужой текст выводится только через esc(). */
+(() => {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const stage = $('stage'), deviceEl = $('device'), frame = $('frame'), capture = $('capture'), marks = $('marks'), pinsEl = $('pins');
+  const panel = $('panel'), rail = $('rail'), composer = $('composer'), pop = $('pop'), toastEl = $('toast');
+  const root = document.documentElement, API = '/__review/api/';
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  /* язык панели: lang из review.json, без него язык браузера; словаря нет — английский */
+  const DICT = window.FK_I18N || {};
+  const pickLang = code => /^ru(?:[-_]|$)/i.test(String(code || '')) ? 'ru' : 'en';
+  let LANG = pickLang(navigator.language);
+  const t = (key, vars) => {
+    const s = (DICT[LANG] || {})[key] ?? (DICT.en || {})[key] ?? key;
+    return vars ? String(s).replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m)) : s;
+  };
+  /* формы числа: ключ_one, ключ_few, ключ_many, ключ_other; форму выбирает Intl.PluralRules языка */
+  const plural = (n, f) => f[new Intl.PluralRules(LANG).select(n)] ?? f.other ?? f.many ?? f.one;
+  const tn = (key, n, vars) => {
+    const d = DICT[LANG] && Object.keys(DICT[LANG]).some(k => k.startsWith(key + '_')) ? DICT[LANG] : DICT.en || {};
+    const forms = {}; for (const f of ['one', 'few', 'many', 'other']) if (d[key + '_' + f] != null) forms[f] = d[key + '_' + f];
+    const s = plural(n, forms) ?? key;
+    return String(s).replace(/\{(\w+)\}/g, (m, k) => (k === 'n' ? String(n) : vars && k in vars ? String(vars[k]) : m));
+  };
+  /* тексты самой страницы index.html: подписи вне панели */
+  function staticText() {
+    root.lang = LANG;
+    stage.setAttribute('aria-label', t('mockup')); frame.title = t('mockup');
+    panel.setAttribute('aria-label', t('review')); rail.setAttribute('aria-label', t('rail_label')); composer.setAttribute('aria-label', t('comment'));
+    if (!S) document.title = t('review');
+  }
+  const hhmm = d => new Date(d || Date.now()).toLocaleTimeString(LANG === 'ru' ? 'ru-RU' : undefined, { hour: '2-digit', minute: '2-digit' });
+  const IC = {
+    look: '<path d="m5 4 5.5 15 2.2-6.3L19 10.5z"/>',
+    pin: '<path d="M4.5 5.5h15v10.5h-9l-4.5 3.5V16h-1.5z"/>',
+    area: '<path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16"/>',
+    text: '<path d="M5 7V5h14v2M12 5v14M9.5 19h5"/>',
+    layout: '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M14.5 4.5v15"/>',
+    foldr: '<path d="m7 6 6 6-6 6M13 6l6 6-6 6"/>', foldl: '<path d="m17 6-6 6 6 6M11 6l-6 6 6 6"/>',
+    eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>',
+    check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+    done: '<circle cx="12" cy="12" r="8.5"/><path d="m8.2 12.3 2.6 2.6 5-5.3"/>',
+    back: '<path d="M8 8H4V4M4.6 8a8 8 0 1 1-.5 6"/>',
+    spark: '<path d="M12 3.5 13.8 10l6.7 2-6.7 2L12 20.5 10.2 14l-6.7-2 6.7-2z"/>',
+    desktop: '<rect x="3" y="4.5" width="18" height="12" rx="2"/><path d="M8.5 20h7M12 16.5V20"/>',
+    tablet: '<rect x="5" y="3" width="14" height="18" rx="2.5"/><path d="M11 17.8h2"/>',
+    phone: '<rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M11 17.8h2"/>',
+    chev: '<path d="m6.5 9.5 5.5 5.5 5.5-5.5"/>',
+    trash: '<path d="M5 7h14M10 7V5h4v2M7.2 7l.8 12h8l.8-12M10.2 11v4.5M13.8 11v4.5"/>',
+    frames: '<rect x="5" y="6" width="14" height="12" rx="2" stroke-dasharray="3 2.6"/>',
+    github: '<path d="M12 3.5a8.5 8.5 0 0 0-2.7 16.6c.4.1.6-.2.6-.4v-1.6c-2.4.5-2.9-1-2.9-1-.4-1-1-1.3-1-1.3-.8-.5.1-.5.1-.5.9.1 1.3.9 1.3.9.8 1.3 2 .9 2.5.7.1-.6.3-.9.6-1.1-1.9-.2-3.9-.9-3.9-4.2 0-.9.3-1.7.9-2.3-.1-.2-.4-1.1.1-2.3 0 0 .7-.2 2.3.9a8 8 0 0 1 4.2 0c1.6-1.1 2.3-.9 2.3-.9.5 1.2.2 2.1.1 2.3.5.6.9 1.4.9 2.3 0 3.3-2 4-3.9 4.2.3.3.6.8.6 1.6v2.4c0 .2.2.5.6.4A8.5 8.5 0 0 0 12 3.5z"/>',
+    copy: '<rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5v-2a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2"/>',
+    download: '<path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 19.5h14"/>',
+    send: '<path d="M12 19V5.5M6 11l6-6 6 6"/>',
+    round: '<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4h-4"/>',
+    grip: '<path d="M7.5 10h.01M12 10h.01M16.5 10h.01M7.5 14h.01M12 14h.01M16.5 14h.01" stroke-width="2.6"/>',
+    q: '<rect x="4" y="4" width="16" height="16" rx="4.5"/><text x="12" y="16.2" text-anchor="middle" fill="currentColor" stroke="none" font-size="11.5" font-weight="700" font-family="system-ui, sans-serif">?</text>'
+  };
+  const I = (name, cls) => `<svg class="i${cls ? ' ' + cls : ''}" viewBox="0 0 24 24" aria-hidden="true">${IC[name] || ''}</svg>`;
+  const DEVICES = [
+    { id: 'fit', group: 'desktop', get name() { return t('dev_fit'); } },
+    { id: 'mba13', group: 'desktop', name: 'MacBook Air 13″', w: 1470, h: 956 },
+    { id: 'mbp14', group: 'desktop', name: 'MacBook Pro 14″', w: 1512, h: 982 },
+    { id: 'hd', group: 'desktop', get name() { return t('dev_hd'); }, w: 1440, h: 900 },
+    { id: 'fhd', group: 'desktop', get name() { return t('dev_fhd'); }, w: 1920, h: 1080 },
+    { id: 'ipad', group: 'tablet', name: 'iPad Air 11″', w: 820, h: 1180 },
+    { id: 'ipad-l', group: 'tablet', get name() { return t('dev_ipad_l'); }, w: 1180, h: 820 },
+    { id: 'iphone', group: 'phone', name: 'iPhone 16', w: 393, h: 852 },
+    { id: 'iphone-pro', group: 'phone', name: 'iPhone 16 Pro', w: 402, h: 874 },
+    { id: 'galaxy', group: 'phone', name: 'Galaxy S24', w: 360, h: 780 }
+  ];
+  const GROUPS = { get desktop() { return t('group_desktop'); }, get tablet() { return t('group_tablet'); }, get phone() { return t('group_phone'); } };
+  const TOOLS = [['look', 'tool_look', 'V'], ['pin', 'tool_pin', 'C'], ['area', 'tool_area', 'A'], ['text', 'tool_text', 'T']];
+
+  /* ---------- состояние ---------- */
+  let S = null;                                  /* круг с сервера: вопросы агента, его изменения и ответы */
+  let D = blank();                               /* черновик человека */
+  let X = { answers: {}, notes: [], text: '' };  /* досылка после отправки: ответы на пропущенные вопросы, новые комментарии к местам и текст */
+  let cur = null, tool = 'look', preview = '';   /* выбранная строка, инструмент, вариант «показать» */
+  let saved = { st: '', at: '' }, saveT = 0, scale = 1, reopening = '';
+  const UI = Object.assign({ side: 'right', mode: 'dock', open: true, device: 'fit', last: { desktop: 'fit', tablet: 'ipad', phone: 'iphone' }, frames: true, theme: 'auto' }, read('frontkick-ui'));
+  function blank() { return { answers: {}, notes: [], reopened: {}, overall: '', verdict: '' }; }
+  function read(key) { try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return {}; } }
+  function keepUI() { try { localStorage.setItem('frontkick-ui', JSON.stringify(UI)); } catch { /* без хранилища настройки живут до закрытия вкладки */ } }
+  const live = () => S.status === 'review';
+  /* заголовок и имя агента: без них в review.json — слова на языке панели */
+  const title = () => S.title || t('review');
+  const Q = () => S.brief.questions;
+  /* ответ на вопрос: выбранный вариант или свой текст в поле «Свой вариант или комментарий» */
+  const has = a => !!a && (a.choice != null || !!(a.comment || '').trim());
+  /* досылка: пока агент работает, на вопрос, ушедший без ответа, можно ответить; такие ответы копятся в X до кнопки «Дослать агенту» */
+  const canAdd = q => S.status === 'working' && !has(D.answers[q.id]);
+  const ansOf = q => (canAdd(q) ? X.answers[q.id] : D.answers[q.id]) || {};
+  const answered = q => has(ansOf(q));
+  const extraKey = () => `frontkick-extra:${S.id}:${S.round}`;
+  const keepX = () => { try { localStorage.setItem(extraKey(), JSON.stringify(X)); } catch { /* останется в памяти вкладки */ } };
+  const extraN = () => Q().filter(q => canAdd(q) && has(X.answers[q.id])).length;
+  /* ставить комментарии можно и в открытом круге, и пока агент работает: новые уйдут досылкой */
+  const canMark = () => S.status === 'review' || S.status === 'working';
+  const mine = n => live() || !!n.add;
+  const recOf = q => q.recommended == null ? 0 : q.recommended;
+  const device = () => DEVICES.find(d => d.id === UI.device) || DEVICES[0];
+  const draftKey = () => `frontkick-draft:${S.id}:${S.round}`;
+
+  /* ---------- сохранение черновика ---------- */
+  function changed() {
+    if (!live()) { X.notes = D.notes.filter(n => n.add); keepX(); drawFacts(); return drawExtra(); }
+    try { localStorage.setItem(draftKey(), JSON.stringify(D)); } catch { /* останется запись на диск */ }
+    clearTimeout(saveT); saveT = setTimeout(putDraft, 500);
+    drawFacts();
+  }
+  function putDraft() {
+    return fetch(API + 'draft', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(D) })
+      .then(r => { if (!r.ok) throw 0; saved = { st: 'ok', at: hhmm() }; }, () => { saved = { st: 'fail', at: '' }; }).then(drawSaved);
+  }
+  function drawSaved() {
+    const el = panel.querySelector('.saved'); if (!el) return;
+    el.className = 'saved ' + saved.st;
+    const text = saved.st === 'ok' ? t('saved_ok', { time: saved.at }) : saved.st === 'fail' ? t('saved_fail') : '';
+    el.textContent = saved.st === 'fail' ? t('saved_offline') : ''; el.dataset.tip = text; el.setAttribute('aria-label', text);
+  }
+
+  /* ---------- раскладка: сторона, режим, устройство ---------- */
+  function layout() {
+    const body = document.body;
+    body.dataset.side = UI.side; body.dataset.mode = UI.mode; body.dataset.open = String(!!UI.open);
+    root.dataset.theme = UI.theme === 'auto' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : UI.theme;
+    rail.hidden = !!UI.open;
+    const box = stage.getBoundingClientRect(), d = device();
+    if (!box.width || !box.height) return;
+    if (!d.w) {
+      scale = 1; deviceEl.className = 'device';
+      Object.assign(deviceEl.style, { width: box.width + 'px', height: box.height + 'px', translate: '' });
+      Object.assign(frame.style, { width: box.width + 'px', height: box.height + 'px', transform: '' });
+    } else {
+      /* панель «поверх»: телефон и планшет встают в свободную часть холста, чтобы панель их не закрывала */
+      const over = UI.mode === 'float' && UI.open ? panel.getBoundingClientRect().width + 20 : 0, pad = 28;
+      scale = Math.min(1, (box.width - pad * 2) / d.w, (box.height - pad * 2) / d.h);
+      const free = over && d.w * scale + pad * 2 <= box.width - over;
+      if (over && !free) scale = Math.min(1, (box.width - pad * 2) / d.w, (box.height - pad * 2) / d.h);
+      deviceEl.className = 'device sized' + (d.group === 'phone' ? ' phone' : '');
+      Object.assign(deviceEl.style, { width: d.w * scale + 'px', height: d.h * scale + 'px', translate: free ? `${(UI.side === 'right' ? -over : over) / 2}px 0` : '' });
+      Object.assign(frame.style, { width: d.w + 'px', height: d.h + 'px', transform: scale === 1 ? '' : `scale(${scale})` });
+    }
+    const size = panel.querySelector('.size');
+    if (size) size.dataset.tip = t('size_tip', { screen: `${device().w ? device().name + ', ' : ''}${sizeLabel()}${scale < 1 ? t('size_shown', { pct: Math.round(scale * 100) }) : ''}` });
+    dirty = true;
+    placeRail();
+  }
+  /* свёрнутая полоса: стоит у края панели, по высоте — где её оставили; за ручку сверху её можно утащить к другому краю, она примагничивается */
+  const railY = h => Math.min(innerHeight - 8 - h / 2, Math.max(8 + h / 2, (UI.railY == null ? 0.5 : UI.railY) * innerHeight));
+  function placeRail() {
+    if (rail.hidden) return;
+    const w = rail.offsetWidth, h = rail.offsetHeight;
+    rail.style.left = (UI.side === 'left' ? 8 : innerWidth - w - 8) + 'px';
+    rail.style.top = railY(h) + 'px';
+  }
+  function dropRail(side) {
+    rail.classList.add('snap'); setTimeout(() => rail.classList.remove('snap'), 260);
+    if (side !== UI.side) { UI.side = side; keepUI(); draw(); } else { keepUI(); placeRail(); }
+    rail.querySelector('.grip')?.focus({ preventScroll: true });
+  }
+  rail.addEventListener('pointerdown', e => {
+    const g = e.target.closest('.grip'); if (!g || e.button !== 0) return;
+    e.preventDefault(); g.setPointerCapture(e.pointerId);
+    const r = rail.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - (r.top + r.height / 2);
+    rail.classList.add('dragging');
+    const move = ev => {
+      rail.style.left = Math.min(innerWidth - r.width - 8, Math.max(8, ev.clientX - dx)) + 'px';
+      rail.style.top = Math.min(innerHeight - 8 - r.height / 2, Math.max(8 + r.height / 2, ev.clientY - dy)) + 'px';
+    };
+    const up = ev => {
+      g.removeEventListener('pointermove', move); g.removeEventListener('pointerup', up); g.removeEventListener('pointercancel', up);
+      rail.classList.remove('dragging');
+      if (ev.type === 'pointercancel') return placeRail();
+      UI.railY = parseFloat(rail.style.top) / innerHeight;
+      dropRail(parseFloat(rail.style.left) + r.width / 2 < innerWidth / 2 ? 'left' : 'right');
+    };
+    g.addEventListener('pointermove', move); g.addEventListener('pointerup', up); g.addEventListener('pointercancel', up);
+  });
+  rail.addEventListener('keydown', e => {
+    if (!e.target.closest('.grip') || e.metaKey || e.ctrlKey || e.altKey) return;
+    const k = e.key; if (!/^Arrow(Up|Down|Left|Right)$/.test(k)) return;
+    e.preventDefault(); e.stopPropagation();
+    if (k === 'ArrowLeft' || k === 'ArrowRight') return dropRail(k === 'ArrowLeft' ? 'left' : 'right');
+    const h = rail.offsetHeight;
+    UI.railY = (railY(h) + (k === 'ArrowUp' ? -1 : 1) * innerHeight * 0.05) / innerHeight;
+    UI.railY = railY(h) / innerHeight; dropRail(UI.side);
+  });
+  function sizeLabel() { const d = device(), b = stage.getBoundingClientRect(); return `${d.w || Math.round(b.width)} × ${d.h || Math.round(b.height)}`; }
+  function deviceText() { const d = device(); return (d.w ? d.name : t('dev_window')) + ' ' + sizeLabel().replace(/ /g, ''); }
+  new ResizeObserver(layout).observe(stage);
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', layout);
+
+  /* ---------- страница макета во фрейме ---------- */
+  const fwin = () => frame.contentWindow, fdoc = () => frame.contentDocument;
+  const norm = view => { const u = new URL(view || '', location.origin + '/'); return u.pathname.slice(1) + u.search + u.hash; };
+  function loc() { try { const l = fwin().location; return l.pathname.slice(1) + l.search + l.hash; } catch { return ''; } }
+  let scrollAfterLoad = false;
+  function show(view) {
+    if (!view || loc() === norm(view)) return false;
+    const u = new URL(view, location.origin + '/'), l = fwin().location;
+    scrollAfterLoad = true;
+    /* тот же файл с другим хвостом: страница перечитывается, чтобы вариант точно применился */
+    if (l.pathname === u.pathname && l.search === u.search) { fwin().history.replaceState(null, '', u.href); l.reload(); } else l.replace(u.href);
+    return true;
+  }
+  let watcher = null;
+  frame.addEventListener('load', () => {
+    try {
+      fwin().addEventListener('keydown', onKey, true);
+      watcher?.disconnect(); watcher = new MutationObserver(() => { dirty = true; });
+      watcher.observe(fdoc().documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'hidden', 'style'] });
+      fwin().addEventListener('scroll', () => { dirty = true; }, true);
+      fwin().addEventListener('hashchange', () => { dirty = true; draw(); });
+    } catch { toast(t('frame_foreign')); }
+    reapplyText(); dirty = true;
+    if (scrollAfterLoad) { scrollAfterLoad = false; setTimeout(scrollToCur, 60); }
+    draw();
+  });
+
+  /* место в макете: путь к элементу, его текст, прямоугольник в координатах этой страницы */
+  function pathOf(el) {
+    const parts = [];
+    while (el && el.nodeType === 1 && el !== fdoc().body && el !== fdoc().documentElement) {
+      if (el.id) { parts.unshift('#' + CSS.escape(el.id)); break; }
+      let s = el.tagName.toLowerCase();
+      const cls = [...el.classList].filter(c => !/^(on|cur|open|active|hover|focus|is-|has-)/.test(c)).slice(0, 3);
+      if (cls.length) s += '.' + cls.map(c => CSS.escape(c)).join('.');
+      const p = el.parentElement;
+      if (p) { const same = [...p.children].filter(c => c.tagName === el.tagName); if (same.length > 1) s += `:nth-of-type(${same.indexOf(el) + 1})`; }
+      parts.unshift(s); el = p;
+    }
+    return parts.join(' > ');
+  }
+  function find(path) {
+    if (!path) return null;
+    /* классы в макете меняются с состоянием (ответ, раскрытие): тогда ищем по строению — те же теги и номера, без классов; только потом первый похожий */
+    const q = p => { try { return fdoc().querySelector(p); } catch { return null; } };
+    return q(path) || q(path.replace(/(^|[\s>])([a-z][\w-]*)(?:\.(?:\\.|[\w-])+)+/gi, '$1$2')) || q(path.replace(/:nth-of-type\(\d+\)/g, ''));
+  }
+  function textOf(el) {
+    let t = el.value != null && el.tagName !== 'BUTTON' ? el.value : el.innerText || el.textContent || '';
+    t = String(t || el.getAttribute('aria-label') || el.getAttribute('placeholder') || '').replace(/\s+/g, ' ').trim();
+    return t.length > 90 ? t.slice(0, 89) + '…' : t;
+  }
+  function clipOf(el) {
+    const w = fwin(), c = { l: 0, t: 0, r: w.innerWidth, b: w.innerHeight };
+    for (let p = el.parentElement; p && p !== fdoc().body; p = p.parentElement) {
+      const cs = w.getComputedStyle(p);
+      if (/(auto|scroll|hidden|clip)/.test(cs.overflow + cs.overflowX + cs.overflowY)) {
+        const b = p.getBoundingClientRect();
+        c.l = Math.max(c.l, b.left); c.t = Math.max(c.t, b.top); c.r = Math.min(c.r, b.right); c.b = Math.min(c.b, b.bottom);
+      }
+    }
+    return c;
+  }
+  const inter = (r, c) => { const o = { l: Math.max(r.l, c.l), t: Math.max(r.t, c.t), r: Math.min(r.r, c.r), b: Math.min(r.b, c.b) }; return o.r - o.l > 1 && o.b - o.t > 1 ? o : null; };
+  function rectOf(els) {
+    let r = null;
+    for (const el of els) {
+      if (!el.isConnected) continue;
+      const b = el.getBoundingClientRect(); if (!b.width && !b.height) continue;
+      r = r ? { l: Math.min(r.l, b.left), t: Math.min(r.t, b.top), r: Math.max(r.r, b.right), b: Math.max(r.b, b.bottom) } : { l: b.left, t: b.top, r: b.right, b: b.bottom };
+    }
+    return r;
+  }
+  function noteRect(n) {
+    const el = find(n.path); if (!el) return null;
+    let a = el.getBoundingClientRect();
+    /* правка текста: метка встаёт у самих слов, а не у края широкого блока */
+    if (n.kind === 'text') { const range = fdoc().createRange(); range.selectNodeContents(el); const t = range.getBoundingClientRect(); if (t.width) a = t; }
+    const r = n.box ? { l: a.left + n.box.dx, t: a.top + n.box.dy, r: a.left + n.box.dx + n.box.w, b: a.top + n.box.dy + n.box.h } : { l: a.left, t: a.top, r: a.right, b: a.bottom };
+    return inter(r, clipOf(el));
+  }
+  /* то же для заметки, которая ещё пишется; words — у самих слов, как у сохранённой правки текста */
+  function pickRect(words) {
+    const el = picking && picking.el; if (!el || !el.isConnected) return null;
+    let a = el.getBoundingClientRect(); const b = picking.box;
+    if (words) { const range = fdoc().createRange(); range.selectNodeContents(el); const t = range.getBoundingClientRect(); if (t.width) a = t; }
+    return inter(b ? { l: a.left + b.dx, t: a.top + b.dy, r: a.left + b.dx + b.w, b: a.top + b.dy + b.h } : { l: a.left, t: a.top, r: a.right, b: a.bottom }, clipOf(el));
+  }
+  /* из координат страницы макета в координаты этого окна */
+  function out(r, pad = 0) { const f = frame.getBoundingClientRect(); return { l: f.left + r.l * scale - pad, t: f.top + r.t * scale - pad, w: (r.r - r.l) * scale + pad * 2, h: (r.b - r.t) * scale + pad * 2 }; }
+  function put(el, o) { el.style.translate = `${Math.round(o.l)}px ${Math.round(o.t)}px`; if (o.w != null) { el.style.width = Math.round(o.w) + 'px'; el.style.height = Math.round(o.h) + 'px'; } }
+  function areasOf(item) {
+    return (item.areas || []).map(a => {
+      const sels = [].concat(typeof a === 'string' ? a : a.sel); let list = [];
+      for (const sel of sels) { try { list = [...fdoc().querySelectorAll(sel)]; } catch { list = []; } if (list.length) break; }
+      return a.all ? list : list.slice(0, 1);
+    }).filter(list => list.length);
+  }
+  function scrollToCur() {
+    const item = curItem(); if (!item) return;
+    const quiet = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    try {
+      const el = cur.kind === 'n' || cur.kind === 'r' ? find((cur.kind === 'r' ? oldNote(item.to) : item)?.path) : (areasOf(item)[0] || [])[0];
+      if (el) reveal(el, quiet ? 'auto' : 'smooth');
+    } catch { /* другая страница макета */ }
+  }
+  /* показать место: крутится только ближайшая прокручиваемая область макета, а не вся его страница */
+  function reveal(el, behavior) {
+    const w = fwin(), r = el.getBoundingClientRect();
+    for (let p = el.parentElement; p; p = p.parentElement) {
+      const root = p === fdoc().documentElement, cs = w.getComputedStyle(p);
+      if (!(root ? cs.overflowY !== 'hidden' : /(auto|scroll)/.test(cs.overflowY)) || p.scrollHeight <= p.clientHeight + 1) continue;
+      const b = root ? { top: 0, height: w.innerHeight } : p.getBoundingClientRect();
+      if (r.top >= b.top + 8 && r.bottom <= b.top + b.height - 8) return;
+      return (root ? w : p).scrollBy({ top: r.top + r.height / 2 - (b.top + b.height / 2), behavior });
+    }
+  }
+
+  /* ---------- метки поверх макета: каждый кадр ---------- */
+  let dirty = true, cache = { rings: [], tag: '', notes: [] };
+  const ringEls = [], noteEls = {};
+  const hov = mark('hov'), drag = mark('box');
+  const ghost = Object.assign(document.createElement('span'), { className: 'pin cur new', hidden: true }); ghost.setAttribute('aria-hidden', 'true'); pinsEl.append(ghost);
+  function mark(cls) { const el = document.createElement('div'); el.className = cls; el.hidden = true; marks.append(el); return el; }
+  function recache() {
+    dirty = false; cache = { rings: [], tag: '', notes: [] };
+    if (!S) return;
+    try {
+      const item = curItem(), here = loc();
+      if (item && UI.frames && (cur.kind === 'q' || cur.kind === 'c' || (cur.kind === 'r' && item.areas))) {
+        cache.rings = areasOf(item); cache.tag = cur.kind === 'q' ? String(Q().indexOf(item) + 1) : '';
+      }
+      const list = D.notes.slice();
+      if (cur?.kind === 'r') { const old = oldNote(item.to); if (old) list.push(Object.assign({ old: true }, old)); }
+      cache.notes = list.filter(n => n.view === here);
+    } catch { /* фрейм ещё грузится */ }
+  }
+  function tick() {
+    if (dirty) recache();
+    let used = 0;
+    try {
+      for (const els of cache.rings) {
+        const r = rectOf(els), c = r && inter(r, clipOf(els[0])); if (!c) continue;
+        const el = ringEls[used] || (ringEls[used] = Object.assign(mark('ring'), { innerHTML: '<span class="tag"></span>' }));
+        const o = out(c, 4); put(el, o); el.hidden = false;
+        el.firstChild.textContent = cache.tag; el.firstChild.hidden = !cache.tag || used > 0;
+        el.classList.toggle('in', o.t < 30);
+        used++;
+      }
+      const seen = {};
+      for (const n of cache.notes) {
+        const c = noteRect(n); if (!c) continue;
+        const k = noteEls[n.id] || (noteEls[n.id] = { pin: Object.assign(document.createElement('button'), { type: 'button', className: 'pin' }), box: mark('box') });
+        if (!k.pin.isConnected) pinsEl.append(k.pin);
+        const o = out(c), on = !picking && cur && (cur.id === n.id || (cur.kind === 'r' && n.old));
+        seen[n.id] = 1; k.pin.hidden = false; k.pin.dataset.id = n.id; k.pin.textContent = n.n; k.pin.classList.toggle('cur', !!on);
+        k.pin.setAttribute('aria-label', t('note_n', { n: n.n }));
+        put(k.pin, { l: o.l + o.w - 11, t: o.t - 11 });
+        k.box.hidden = n.kind === 'pin' && !on; k.box.className = (n.kind === 'area' ? 'box' : n.kind === 'text' ? 'edit' : 'hov') + (on ? ' cur' : '');
+        if (!k.box.hidden) put(k.box, out(c, n.kind === 'area' ? 0 : 2));
+      }
+      for (const id in noteEls) if (!seen[id]) { noteEls[id].pin.hidden = true; noteEls[id].box.hidden = true; }
+      /* место, к которому человек пишет заметку прямо сейчас: рамка и номер будущей заметки сразу на нём */
+      const pr = picking ? pickRect() : null, area = !!(picking && picking.box);
+      const hr = picking ? (area ? null : pr) : hovEl && hovEl.isConnected ? inter(rectOf([hovEl]) || { l: 0, t: 0, r: 0, b: 0 }, clipOf(hovEl)) : null;
+      hov.hidden = !hr; if (hr) put(hov, out(hr, 2));
+      if (area) { drag.hidden = !pr; if (pr) put(drag, out(pr)); } else if (!dragFrom) drag.hidden = true;
+      const nr = picking && !(editing && editing.was) ? (editing ? pickRect(true) : pr) : null;
+      ghost.hidden = !nr;
+      if (nr) { const o = out(nr); ghost.textContent = nextN(); put(ghost, { l: o.l + o.w - 11, t: o.t - 11 }); }
+    } catch { /* фрейм перезагружается */ }
+    for (let i = used; i < ringEls.length; i++) ringEls[i].hidden = true;
+    if (!composer.hidden) placeComposer();
+    requestAnimationFrame(tick);
+  }
+
+  /* ---------- инструменты: комментарий к элементу, область, правка текста ---------- */
+  let hovEl = null, picking = null, dragFrom = null, editing = null;
+  /* ползунок выбранного значка: после перерисовки встаёт на прежнее место и переезжает на новое */
+  const thumbAt = {};
+  function thumbs() {
+    for (const g of document.querySelectorAll('.tools, .seg')) {
+      const th = g.querySelector('.thumb'); if (!th) continue;
+      const btns = [...g.querySelectorAll('button')], i = btns.findIndex(b => b.getAttribute('aria-pressed') === 'true');
+      const key = g.classList.contains('seg') ? 'm:' + btns[0].dataset.k : (g.closest('.rail') ? 'r:' : 'p:') + g.getAttribute('aria-label'), prev = thumbAt[key];
+      g.dataset.on = String(i >= 0); g.style.setProperty('--n', btns.length);
+      g.dataset.kind = btns[0].dataset.act === 'frames' ? 'ag' : i >= 0 && btns[i].dataset.tool && btns[i].dataset.tool !== 'look' ? 'mark' : 'look';
+      const moved = prev != null && prev >= 0 && i >= 0 && prev !== i;
+      th.style.setProperty('--i', moved ? prev : Math.max(i, 0));
+      /* дорожка только что перерисована: цвет и место ползунка ставятся сразу, без перехода от значений по умолчанию, иначе синий ползунок рамок агента моргает при каждой смене инструмента */
+      if (!g.dataset.ready) { g.classList.add('still'); th.getBoundingClientRect(); g.classList.remove('still'); g.dataset.ready = '1'; }
+      if (moved) { th.getBoundingClientRect(); th.style.setProperty('--i', i); }
+      thumbAt[key] = i;
+    }
+  }
+  function setTool(next) {
+    if (!canMark() && next !== 'look') return;
+    tool = next; hovEl = null; closeComposer();
+    capture.hidden = tool === 'look'; capture.className = 'capture' + (tool === 'text' ? ' text' : '');
+    draw();
+  }
+  const toFrame = e => { const f = frame.getBoundingClientRect(); return { x: (e.clientX - f.left) / scale, y: (e.clientY - f.top) / scale }; };
+  function pick(e) {
+    const p = toFrame(e); let el = fdoc().elementFromPoint(p.x, p.y);
+    if (!el || el === fdoc().body || el === fdoc().documentElement) return null;
+    const svg = el.closest('svg'); if (svg) el = svg.parentElement || svg;
+    if (tool === 'text') { while (el && el !== fdoc().body && ![...el.childNodes].some(n => n.nodeType === 3 && n.nodeValue.trim())) el = el.parentElement; if (!el || el === fdoc().body || el.innerHTML.length > 2000) return null; }
+    return el;
+  }
+  capture.addEventListener('pointermove', e => {
+    if (dragFrom) { const p = toFrame(e), r = { l: Math.min(p.x, dragFrom.x), t: Math.min(p.y, dragFrom.y), r: Math.max(p.x, dragFrom.x), b: Math.max(p.y, dragFrom.y) }; dragFrom.rect = r; drag.hidden = false; put(drag, out(r)); return; }
+    hovEl = tool === 'area' || picking ? null : pick(e);
+  });
+  capture.addEventListener('pointerleave', () => { hovEl = null; });
+  capture.addEventListener('pointerdown', e => { if (tool === 'area' && e.button === 0) { closeComposer(); dragFrom = toFrame(e); try { capture.setPointerCapture(e.pointerId); } catch { /* указатель уже отпущен */ } } });
+  capture.addEventListener('pointerup', e => {
+    if (!dragFrom) return;
+    const r = dragFrom.rect; dragFrom = null; drag.hidden = true;
+    if (!r || r.r - r.l < 8 || r.b - r.t < 8) return;
+    /* область держится за самый глубокий элемент, который её целиком содержит: так рамка едет вместе с прокруткой */
+    let el = fdoc().elementFromPoint((r.l + r.r) / 2, (r.t + r.b) / 2) || fdoc().body;
+    for (; el.parentElement && el !== fdoc().body; el = el.parentElement) { const b = el.getBoundingClientRect(); if (b.left <= r.l && b.top <= r.t && b.right >= r.r && b.bottom >= r.b) break; }
+    const a = el.getBoundingClientRect();
+    openComposer({ kind: 'area', el, box: { dx: Math.round(r.l - a.left), dy: Math.round(r.t - a.top), w: Math.round(r.r - r.l), h: Math.round(r.b - r.t) }, rect: r });
+  });
+  capture.addEventListener('click', e => {
+    if (tool === 'area') return;
+    const el = pick(e); if (!el) return;
+    if (tool === 'pin') openComposer({ kind: 'pin', el }); else startEdit(el);
+  });
+  capture.addEventListener('wheel', e => {
+    const p = toFrame(e); let el = fdoc().elementFromPoint(p.x, p.y);
+    for (; el; el = el.parentElement) { const cs = fwin().getComputedStyle(el); if (/(auto|scroll)/.test(cs.overflowY) && el.scrollHeight > el.clientHeight + 1) break; }
+    (el || fdoc().scrollingElement).scrollBy(e.deltaX, e.deltaY); dirty = true;
+  }, { passive: true });
+
+  function openComposer(target) {
+    picking = target; hovEl = null;
+    const quote = target.kind === 'pin' ? textOf(target.el) : '';
+    composer.innerHTML = (quote ? `<blockquote class="qt">${esc(quote)}</blockquote>` : '') +
+      `<textarea class="fld" rows="3" placeholder="${target.kind === 'area' ? t('ph_area') : t('ph_pin')}" aria-label="${t('comment')}"></textarea>` +
+      `<div class="hint"><span><b>↵</b> ${t('hint_save')}</span><span><b>Esc</b> ${t('hint_cancel')}</span></div>`;
+    composer.hidden = false; placeComposer(); composer.querySelector('textarea').focus();
+  }
+  function placeComposer() {
+    if (!picking) return;
+    let r; try { r = pickRect() || picking.rect || rectOf([picking.el]); } catch { r = null; }
+    if (!r) return;
+    const o = out(r), w = composer.offsetWidth, h = composer.offsetHeight;
+    let x = Math.max(8, Math.min(o.l, innerWidth - w - 8)), y = o.t + o.h + 10;
+    if (y + h > innerHeight - 8) y = Math.max(8, o.t - h - 10);
+    put(composer, { l: x, t: y });
+  }
+  function closeComposer() { composer.hidden = true; composer.innerHTML = ''; picking = null; }
+  composer.addEventListener('keydown', e => {
+    e.stopPropagation();
+    if (e.key === 'Escape') { e.preventDefault(); closeComposer(); }
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      const text = composer.querySelector('textarea').value.trim(); if (!text) return;
+      const pk = picking, note = addNote({ kind: pk.kind, path: pathOf(pk.el), quote: pk.kind === 'pin' ? textOf(pk.el) : '', comment: text, box: pk.box });
+      closeComposer(); cur = { kind: 'n', id: note.id }; changed(); draw(); toast(t('note_saved', { n: note.n }));
+    }
+  });
+  const nextN = () => Math.max(0, ...D.notes.map(x => x.n), ...((S.previous && S.previous.notes) || []).map(x => x.n)) + 1;
+  function addNote(fields) {
+    const n = nextN();
+    const note = Object.assign({ id: 'n' + n, n, view: loc(), device: deviceText(), at: new Date().toISOString() }, fields);
+    if (!live()) note.add = true;
+    D.notes.push(note); dirty = true; return note;
+  }
+  const flat = text => String(text || '').replace(/\s+/g, ' ').trim();
+  function startEdit(el) {
+    const path = pathOf(el), was = D.notes.find(n => mine(n) && n.kind === 'text' && n.path === path && n.view === loc());
+    editing = { el, html: el.innerHTML, before: was ? was.before : flat(el.innerText), was };
+    capture.hidden = true; hovEl = null; picking = { el };
+    el.setAttribute('contenteditable', 'plaintext-only'); if (el.contentEditable !== 'plaintext-only') el.setAttribute('contenteditable', 'true');
+    el.focus(); fwin().getSelection().selectAllChildren(el);
+    const end = keep => {
+      if (!editing) return;
+      el.removeEventListener('blur', onBlur); el.removeEventListener('keydown', onEditKey, true); el.removeAttribute('contenteditable');
+      const after = flat(el.innerText), ed = editing; editing = null; picking = null; capture.hidden = tool === 'look';
+      if (!keep || !after) { el.innerHTML = ed.html; return; }
+      if (after === ed.before) { if (ed.was) removeNote(ed.was.id); return; }
+      let note = ed.was;
+      if (note) note.after = after; else note = addNote({ kind: 'text', path, quote: '', before: ed.before, after, comment: '' });
+      cur = { kind: 'n', id: note.id }; changed(); draw();
+    };
+    const onBlur = () => end(true);
+    const onEditKey = e => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); end(true); } if (e.key === 'Escape') { e.preventDefault(); end(false); } };
+    el.addEventListener('blur', onBlur); el.addEventListener('keydown', onEditKey, true);
+  }
+  /* после перезагрузки макета правки текста человека снова видны на своих местах */
+  function reapplyText() {
+    if (!S) return;
+    try { for (const n of D.notes) if (n.kind === 'text' && n.view === loc()) { const el = find(n.path); if (el && !el.children.length && flat(el.innerText) === flat(n.before)) el.textContent = n.after; } } catch { /* другая страница */ }
+  }
+  function removeNote(id) {
+    const n = D.notes.find(x => x.id === id); if (!n || !mine(n)) return;
+    if (n.kind === 'text' && n.view === loc()) { const el = find(n.path); if (el && !el.children.length) el.textContent = n.before; else fwin().location.reload(); }
+    D.notes = D.notes.filter(x => x.id !== id); if (cur && cur.id === id) cur = null;
+    dirty = true; changed(); draw();
+  }
+  pinsEl.addEventListener('click', e => {
+    const pin = e.target.closest('.pin'); if (!pin) return;
+    const id = pin.dataset.id, old = !D.notes.some(n => n.id === id);
+    if (old) {
+      const i = S.brief.replies.findIndex(r => r.to === id); if (i < 0) return;
+      if (cur && cur.kind === 'r' && cur.id === i) return collapse();
+      if (!UI.open) { UI.open = true; keepUI(); layout(); }
+      return go('r', i, true);
+    }
+    if (!UI.open) { UI.open = true; keepUI(); layout(); }
+    cur = { kind: 'n', id }; draw();
+    const field = panel.querySelector('.it.cur textarea'); if (field && !field.readOnly) field.focus();
+  });
+
+  /* ---------- список: что выбрано и куда смотреть ---------- */
+  const oldNote = id => ((S.previous && S.previous.notes) || []).find(n => n.id === id);
+  function curItem() {
+    if (!cur || !S) return null;
+    if (cur.kind === 'q') return Q().find(q => q.id === cur.id);
+    if (cur.kind === 'c') return S.brief.changes[cur.id];
+    if (cur.kind === 'r') return S.brief.replies[cur.id];
+    return D.notes.find(n => n.id === cur.id);
+  }
+  function viewOf(kind, item) {
+    if (kind === 'q') { const a = D.answers[item.id], o = a && a.choice != null ? item.options[a.choice] : null; return (o && o.view) || item.view; }
+    if (kind === 'r') return item.view || (oldNote(item.to) || {}).view;
+    return item.view;
+  }
+  /* свернуть открытую строку: подсветка места на макете гаснет вместе с ней */
+  function collapse() {
+    cur = null; preview = ''; reopening = ''; dirty = true; draw();
+  }
+  function go(kind, id, keepScroll) {
+    cur = { kind, id }; preview = ''; reopening = '';
+    const item = curItem(); if (!item) { cur = null; return draw(); }
+    const moved = show(viewOf(kind, item));
+    dirty = true; draw();
+    if (!moved && !keepScroll) scrollToCur();
+    panel.querySelector('.it.cur, .step[aria-current="true"]')?.scrollIntoView({ block: 'nearest' });
+  }
+  /* вопросов много: список можно сузить до тех, что без ответа; открытый вопрос остаётся на месте и после ответа */
+  const MANY = 1; let onlyLeft = false;   /* переключатель «Без ответа» есть, когда вопросов два и больше */
+  const isCurQ = q => !!cur && cur.kind === 'q' && cur.id === q.id;
+  const shownQ = () => Q().map((q, i) => [q, i]).filter(([q]) => !onlyLeft || !answered(q) || isCurQ(q));
+  function order() { return [...S.brief.replies.map((_, i) => ['r', i]), ...shownQ().map(([q]) => ['q', q.id]), ...D.notes.map(n => ['n', n.id])]; }
+  function nextLeft() {
+    const all = Q(), at = cur && cur.kind === 'q' ? all.findIndex(q => q.id === cur.id) : -1;
+    for (let k = 1; k <= all.length; k++) {
+      const q = all[(at + k + all.length) % all.length];
+      if (!answered(q)) { if (!UI.open) { UI.open = true; keepUI(); layout(); } return go('q', q.id); }
+    }
+    if (all.length) toast(t('all_answered'));
+  }
+  function step(d) {
+    const list = order(); if (!list.length) return;
+    const at = cur ? list.findIndex(x => x[0] === cur.kind && x[1] === cur.id) : -1;
+    const next = list[Math.max(0, Math.min(list.length - 1, at < 0 ? 0 : at + d))];
+    if (!UI.open) { UI.open = true; keepUI(); layout(); }
+    go(next[0], next[1]);
+  }
+  function answer(q, i) {
+    if (!live() && !canAdd(q)) return;
+    const box = live() ? D.answers : X.answers, a = box[q.id] || (box[q.id] = { choice: null, label: null, comment: '' });
+    a.choice = a.choice === i ? null : i; a.label = a.choice == null ? null : q.options[a.choice].title;
+    if (live()) changed(); else keepX();
+    go('q', q.id, !q.options[i].view);
+  }
+
+  /* ---------- панель ---------- */
+  function toolsHtml(cls) {
+    return `<div class="tools${cls ? ' ' + cls : ''}" role="group" aria-label="${t('tool')}"><span class="thumb"></span>` + TOOLS.map(([id, name, key]) =>
+      `<button type="button" data-act="tool" data-tool="${id}" aria-pressed="${tool === id}" aria-label="${t(name)}" data-tip="${t(name)}" data-key="${key}"${canMark() || id === 'look' ? '' : ' disabled'}>${I(id)}</button>`).join('') + '</div>';
+  }
+  /* рамки агента на макете: отдельный переключатель рядом с инструментами */
+  function framesHtml() {
+    return `<div class="tools one" role="group" aria-label="${t('frames')}"><span class="thumb"></span><button type="button" data-act="frames" aria-pressed="${!!UI.frames}" aria-label="${t('frames_agent')}" data-tip="${t('frames_agent')}" data-key="F">${I('frames')}</button></div>`;
+  }
+  function qHtml(q, i) {
+    const on = cur && cur.kind === 'q' && cur.id === q.id, a = ansOf(q), edit = live() || canAdd(q), done = a.choice != null, own = !done && !!(a.comment || '').trim(), rec = recOf(q), here = loc();
+    let h = `<article class="it${on ? ' cur' : answered(q) ? ' ok' : edit ? ' todo' : ''}" data-act="go" data-kind="q" data-id="${esc(q.id)}"><span class="mk q">${i + 1}</span><div><h3 class="it-t">${esc(q.title)}</h3>` +
+      (!on && done ? `<p class="it-s">${esc(q.options[a.choice].title)}</p>` : !on && own ? `<p class="it-s">${esc(a.comment.trim())}</p>` : '') + `</div><span class="st${done ? ' ok' : own ? ' own' : ''}">${done || own ? I('check') : ''}</span>`;
+    if (on) {
+      h += '<div class="body">' + (q.text ? `<p class="qq">${esc(q.text)}</p>` : '') + '<div class="ops">' + q.options.map((o, k) => {
+        const picked = a.choice === k, seen = o.view && norm(o.view) === here;
+        /* вариант во всю ширину карточки; кружок выбора слева, в нём цифра клавиши, после выбора — галочка; текст выстроен справа от него */
+        return `<div class="op" role="button" tabindex="0" data-act="opt" data-q="${esc(q.id)}" data-i="${k}" aria-pressed="${picked}"><span class="rd" aria-hidden="true">${picked ? I('check') : k < 9 ? k + 1 : ''}</span><div class="op-c"><div class="op-h"><span class="op-t">${esc(o.title)}` +
+          '</span><span class="op-r">' + (k === rec && q.options.length > 1 ? `<span class="rec" role="img" aria-label="${t('rec_option')}" data-tip="${t('rec_option')}">${I('spark')}</span>` : '') +
+          (o.view ? `<button type="button" class="eye" data-act="peek" data-q="${esc(q.id)}" data-i="${k}" aria-pressed="${!!seen}" aria-label="${t('show_in_mockup_x', { title: esc(o.title) })}" data-tip="${t('show_in_mockup')}">${I('eye')}</button>` : '') +
+          '</span></div>' + (o.note ? `<span class="op-d">${esc(o.note)}</span>` : '') +
+          (o.pro || []).map(x => `<span class="op-pc"><b>+</b>${esc(x)}</span>`).join('') + (o.con || []).map(x => `<span class="op-pc con"><b>−</b>${esc(x)}</span>`).join('') + '</div></div>';
+      }).join('') + '</div>' +
+        (edit || a.comment ? `<textarea class="fld" rows="1" data-in="qc" data-id="${esc(q.id)}" placeholder="${t('ph_own')}" aria-label="${t('q_comment', { n: i + 1 })}"${edit ? '' : ' readonly'}>${esc(a.comment || '')}</textarea>` : '') + '</div>';
+    }
+    return h + '</article>';
+  }
+  function noteHtml(n) {
+    const on = cur && cur.kind === 'n' && cur.id === n.id, icon = { pin: 'pin', area: 'area', text: 'text' }[n.kind];
+    const head = n.kind === 'text' ? n.after : n.comment || (n.kind === 'area' ? t('area') : n.quote);
+    const sub = n.kind === 'text' ? t('was', { text: n.before }) : n.kind === 'area' ? t('area_size', { w: n.box.w, h: n.box.h }) : n.quote;
+    const where = n.kind === 'text' ? t('text_edit') : n.kind === 'area' ? t('area_size', { w: n.box.w, h: n.box.h }) : n.quote || t('element');
+    let h = `<article class="it${on ? ' cur note' : ''}" data-act="go" data-kind="n" data-id="${esc(n.id)}"><span class="mk n">${n.n}</span><div>` +
+      (on ? `<p class="it-s where">${I(icon)}${esc(where)}</p>` : `<h3 class="it-t">${esc(head)}</h3><p class="it-s">${I(icon)}${esc(sub)}</p>`) + '</div>' +
+      (on && mine(n) ? `<button type="button" class="ib sm" data-act="del" data-id="${esc(n.id)}" aria-label="${t('note_delete', { n: n.n })}" data-tip="${t('delete')}">${I('trash')}</button>` : '<span class="st"></span>');
+    if (on) {
+      h += '<div class="body">' + (n.kind === 'text' ? `<p class="diff"><del>${esc(n.before)}</del> <ins>${esc(n.after)}</ins></p>` : '') +
+        (mine(n) || n.comment ? `<textarea class="fld bare" rows="1" data-in="nc" data-id="${esc(n.id)}" placeholder="${n.kind === 'text' ? t('ph_text_note') : t('comment')}" aria-label="${t('note_n', { n: n.n })}"${mine(n) ? '' : ' readonly'}>${esc(n.comment || '')}</textarea>` : '') + '</div>';
+    }
+    return h + '</article>';
+  }
+  const REPLY = { done: ['done', 'reply_done'], partly: ['back', 'reply_partly'], declined: ['back', 'reply_declined'], question: ['q', 'reply_question'] };
+  function replyHtml(r, i) {
+    const on = cur && cur.kind === 'r' && cur.id === i, old = oldNote(r.to) || {}, kind = REPLY[r.state] || REPLY.done, back = (D.reopened[r.to] || '').trim(), open = on && (reopening === r.to || back);
+    const mine = old.kind === 'text' ? `«${old.before}» → «${old.after}»` : old.comment || r.title || r.to;
+    let h = `<article class="it${on ? ' cur' : ''}" data-act="go" data-kind="r" data-id="${i}"><span class="mk n old">${old.n || ''}</span><div><h3 class="it-t">${esc(mine)}</h3>` +
+      (on ? '' : `<p class="it-s">${I(kind[0])}${esc(t(kind[1]))}${r.text ? ': ' + esc(r.text) : ''}</p>`) + `</div><span class="st${back ? ' own' : r.state === 'done' ? ' ok' : ''}">${I(back ? (r.state === 'question' ? 'pin' : 'back') : r.state === 'done' ? 'check' : 'q')}</span>`;
+    if (on) {
+      h += `<div class="body"><div class="reply${kind[0] === 'done' ? '' : ' back'}">${I(kind[0])}<span><b>${esc(t(kind[1]))}.</b> ${esc(r.text || '')}</span></div>` +
+        (open ? `<textarea class="fld" rows="1" data-in="rc" data-id="${esc(r.to)}" placeholder="${r.state === 'question' ? t('reply_to_agent') : t('what_else')}" aria-label="${r.state === 'question' ? t('reply_to_agent') : t('send_back')}"${live() ? '' : ' readonly'}>${esc(D.reopened[r.to] || '')}</textarea>`
+          : live() ? `<div class="acts"><button type="button" class="link quiet" data-act="reopen" data-id="${esc(r.to)}">${r.state === 'question' ? t('reply') : t('send_back')}</button></div>` : '') + '</div>';
+    }
+    return h + '</article>';
+  }
+  /* экран макета: три вида устройства и список моделей; стоит в шапке панели справа */
+  function deviceHtml() {
+    const d = device();
+    return `<div class="dv"><div class="tools" role="group" aria-label="${t('screen')}"><span class="thumb"></span>` + Object.keys(GROUPS).map(g =>
+      `<button type="button" data-act="group" data-group="${g}" aria-pressed="${d.group === g}" aria-label="${GROUPS[g]}" data-tip="${GROUPS[g]}">${I(g)}</button>`).join('') + '</div>' +
+      `<button type="button" class="size" data-act="devices" aria-haspopup="menu" aria-expanded="false" aria-label="${t('screen_size')}">${I('chev')}</button></div>`;
+  }
+  function footHtml() {
+    if (S.status === 'working') {
+      const sent = S.sent || {};
+      return '<footer class="pf"><div class="work"><div class="work-h"><span class="spin"></span>' + (S.delivered ? t('agent_working') : t('agent_waiting')) + '</div>' +
+        (S.progress.length ? '<ul class="steps">' + S.progress.map((p, i) => `<li class="${i < S.progress.length - 1 ? 'done' : ''}"><span class="dot"></span><div class="step">${esc(p.text)}</div></li>`).join('') + '</ul>' : '') +
+        (sent.extras || []).filter(x => (x.text || '').trim()).map(x => `<small class="xs">${t('extra_at', { time: hhmm(x.at), text: esc(x.text.trim()) })}</small>`).join('') +
+        `<small>${t('sent_at', { time: hhmm(sent.sentAt) })}</small></div>` +
+        `<div class="cmp"><textarea class="fld bare" rows="1" data-in="xt" placeholder="${t('ph_extra')}" aria-label="${t('extra_send')}">${esc(X.text)}</textarea>` +
+        `<div class="row"><span class="xn"></span><span class="grow"></span><span class="send solo"><button type="button" class="go" data-act="extra" data-tip="${t('extra_send')}" data-key="⌘↵">${t('extra_send')}</button></span></div></div></footer>`;
+    }
+    if (S.status === 'approved') return `<footer class="pf"><div class="work"><div class="work-h">${I('done')}${t('accepted_at', { time: hhmm((S.sent || {}).sentAt) })}</div></div></footer>`;
+    const v = D.verdict || 'changes', label = t('v_' + v);
+    return `<footer class="pf"><div class="cmp"><textarea class="fld bare" rows="1" data-in="overall" placeholder="${t('ph_overall')}" aria-label="${t('overall_comment')}">${esc(D.overall)}</textarea>` +
+      `<div class="row"><span class="stat"></span><span class="saved" role="status"></span><span class="grow"></span><span class="send${v === 'reject' ? ' bad' : ''}"><button type="button" class="go" data-act="send" data-tip="${label}" data-key="⌘↵">${label}</button>` +
+      `<button type="button" class="more" data-act="verdict" aria-haspopup="menu" aria-expanded="false" aria-label="${t('other_verdict')}">${I('chev')}</button></span></div></div></footer>`;
+  }
+  let allChanges = false;
+  function draw() {
+    if (!S) return;
+    const b = S.brief, list = panel.querySelector('.list'), top = list ? list.scrollTop : 0, a = document.activeElement;
+    const keep = a && panel.contains(a) && a.dataset.in ? { k: a.dataset.in, id: a.dataset.id || '', s: a.selectionStart, e: a.selectionEnd } : null;
+    /* длинный список «что сделал» не выталкивает вопросы за край: три строки и «ещё N» */
+    const shownChanges = b.changes.length > 4 && !allChanges && !(cur && cur.kind === 'c' && cur.id >= 3) ? 3 : b.changes.length;
+    let h = '<header class="ph"><div class="row"><h1 class="title">' + esc(title()) + '</h1>' +
+      (S.round > 1 ? `<span class="round" aria-label="${t('round_n', { n: S.round })}">${I('round')}${S.round}</span>` : '') + '<span class="grow"></span>' +
+      `<button type="button" class="ib" data-act="menu" aria-haspopup="menu" aria-expanded="false" aria-label="${t('panel_view')}" data-tip="${t('panel_view')}">${I('layout')}</button>` +
+      `<button type="button" class="ib" data-act="fold" aria-label="${t('fold_panel')}" data-tip="${t('fold')}" data-key="\\">${I(UI.side === 'right' ? 'foldr' : 'foldl')}</button></div>` +
+      `<div class="row">${toolsHtml()}${framesHtml()}<span class="grow"></span>${deviceHtml()}</div></header><div class="list">`;
+    /* блок «что сделано» по умолчанию свёрнут: видна первая строка пояснения агента; раскрытость помнится на этот круг */
+    const folded = UI.agentOpen !== S.id + ':' + S.round, doneN = b.changes.filter(c => c.state === 'done').length;
+    h += `<section class="agent${folded ? ' folded' : ''}"><button type="button" class="agent-h" data-act="agent" aria-expanded="${!folded}" data-tip="${folded ? t('show_done') : t('fold')}"><span class="glyph">${I('spark')}</span><b>${esc(S.agent || t('agent'))}</b>` +
+      `<span>${t('done_head')}${S.round > 1 ? t('done_round', { n: S.round }) : ''}</span><span class="grow"></span>` + (b.changes.length ? `<span class="n" aria-label="${t('done_of', { done: doneN, all: b.changes.length })}">${doneN}/${b.changes.length}</span>` : '') + `${I('chev')}</button>` +
+      (b.summary ? `<p${folded ? ' class="one"' : ''}>${esc(b.summary)}</p>` : '') + (b.changes.length && !folded ? '<ul class="steps">' + b.changes.slice(0, shownChanges).map((c, i) => {
+        const can = c.view || (c.areas && c.areas.length), on = cur && cur.kind === 'c' && cur.id === i;
+        const inner = esc(c.title) + (c.note ? `<small>${esc(c.note)}</small>` : '');
+        return `<li class="${c.state === 'done' ? 'done' : ''}"><span class="dot"></span>` + (can ? `<button type="button" class="step" data-act="go" data-kind="c" data-id="${i}" aria-current="${!!on}">${inner}</button>` : `<div class="step">${inner}</div>`) + '</li>';
+      }).join('') + (shownChanges < b.changes.length ? `<li><span class="dot"></span><button type="button" class="step rest" data-act="changes">${t('more_n', { n: b.changes.length - shownChanges })}</button></li>` : '') + '</ul>' : '') + '</section>';
+    if (b.replies.length) h += `<h2 class="gh">${t('your_edits', { n: S.round - 1 })}<span class="n">${b.replies.length}</span></h2>` + b.replies.map(replyHtml).join('');
+    if (Q().length) {
+      const all = Q(), left = all.filter(q => !answered(q)).length, many = all.length > MANY;
+      if (!many || !left) onlyLeft = false;
+      /* одна строка: счёт с полосой и переключатель «Без ответа» */
+      h += `<h2 class="gh qh">${t('questions')}<span class="meter"></span><span class="grow"></span>` +
+        (many && left ? `<button type="button" class="sw" role="switch" data-act="left" aria-checked="${onlyLeft}" data-tip="${t('only_left_tip')}"><span>${t('only_left')}</span><span class="n">${left}</span><i></i></button>` : '') + '</h2>';
+      let group = null;
+      for (const [q, i] of shownQ()) {
+        const g = q.group || null;
+        if (g && g !== group) { const mine = all.filter(x => x.group === g); h += `<h3 class="sub"><span>${esc(g)}</span><i></i><span class="n">${mine.filter(answered).length}/${mine.length}</span></h3>`; }
+        group = g; h += qHtml(q, i);
+      }
+    }
+    h += `<h2 class="gh">${t('comments')}<span class="n">${D.notes.length || ''}</span></h2>` + (D.notes.length ? D.notes.map(noteHtml).join('')
+      : canMark() ? `<p class="empty">${t('empty_mark')}</p>` : `<p class="empty">${t('empty_none')}</p>`);
+    panel.innerHTML = h + '</div>' + footHtml();
+    panel.querySelector('.list').scrollTop = top;
+    panel.querySelectorAll('textarea').forEach(fit);
+    if (keep) { const el = panel.querySelector(`[data-in="${keep.k}"]` + (keep.id ? `[data-id="${CSS.escape(keep.id)}"]` : '')); if (el) { el.focus({ preventScroll: true }); try { el.setSelectionRange(keep.s, keep.e); } catch { /* не поле */ } } }
+    rail.innerHTML = `<button type="button" class="grip" aria-label="${t('grip')}" data-tip="${t('grip_tip')}">${I('grip')}</button><button type="button" class="ib" data-act="fold" aria-label="${t('open_panel')}" data-tip="${t('open_panel')}" data-key="\\">${I(UI.side === 'right' ? 'foldl' : 'foldr')}</button><hr>` + toolsHtml() + framesHtml() +
+      `<hr><span class="cnt" aria-label="${t('answered_label')}"><span data-n="q"></span></span><span class="cnt me" aria-label="${t('comments')}">${I('pin')}<span data-n="n"></span></span>`;
+    thumbs(); drawFacts(); drawSaved(); drawExtra(); layout();
+    document.title = t('title_suffix', { title: title() });
+  }
+  /* кнопка досылки: активна, когда есть ответ на пропущенный вопрос или текст */
+  function drawExtra() {
+    const b = panel.querySelector('[data-act="extra"]'); if (!b) return;
+    const n = extraN(), m = D.notes.filter(x => x.add).length; b.disabled = !n && !m && !X.text.trim();
+    const xn = panel.querySelector('.xn');
+    if (xn) {
+      xn.textContent = n || m ? t('extra_count', { n: n + m }) : '';
+      const tip = [n ? tn('answers_q', n) : '', m ? tn('comments_places', m) : ''].filter(Boolean).join(', ');
+      if (tip) xn.dataset.tip = t('extra_tip', { list: tip }); else delete xn.dataset.tip;
+    }
+  }
+  /* счётчики: обновляются и без перерисовки списка, пока человек печатает */
+  function drawFacts() {
+    const all = Q().length, done = Q().filter(answered).length, notes = D.notes.length;
+    const meter = panel.querySelector('.meter');
+    if (meter) {
+      meter.innerHTML = !all ? '' : `<span class="bar" aria-hidden="true"><i></i></span><span class="${done === all ? 'ok' : ''}" aria-label="${t('answered_of', { done, all })}">${done}/${all}</span>`;
+      const fill = meter.querySelector('.bar i'); if (fill) fill.style.width = Math.round(done / all * 100) + '%';
+    }
+    const stat = panel.querySelector('.stat');
+    if (stat) {
+      const back = Object.values(D.reopened).filter(t => (t || '').trim()).length;
+      stat.innerHTML = [notes ? tn('comments_n', notes) : '', back ? tn('backs_n', back) : ''].filter(Boolean).join(', ');
+    }
+    const rq = rail.querySelector('[data-n="q"]'), rn = rail.querySelector('[data-n="n"]');
+    if (rq) rq.textContent = all ? `${done}/${all}` : ''; if (rn) rn.textContent = notes;
+  }
+  function fit(t) { t.style.height = 'auto'; t.style.height = Math.min(200, t.scrollHeight + 2) + 'px'; }
+
+  /* ---------- действия ---------- */
+  function act(e) {
+    const b = e.target.closest('[data-act]'); if (!b || b.disabled) return;
+    const k = b.dataset.act, id = b.dataset.id;
+    if (k === 'go') {
+      if (e.target.closest('textarea, button:not(.step), .op') && b.classList.contains('it')) return;
+      if (b.classList.contains('it') && b.classList.contains('cur')) { if (e.target.closest('.body')) return; return collapse(); }
+      return go(b.dataset.kind, b.dataset.kind === 'c' || b.dataset.kind === 'r' ? +id : id); }
+    if (k === 'opt') { const q = Q().find(x => x.id === b.dataset.q); return answer(q, +b.dataset.i); }
+    if (k === 'peek') { const q = Q().find(x => x.id === b.dataset.q); preview = q.options[+b.dataset.i].view; show(preview); dirty = true; return draw(); }
+    if (k === 'accept-send') { for (const q of Q()) if (!answered(q)) D.answers[q.id] = Object.assign(D.answers[q.id] || { comment: '' }, { choice: recOf(q), label: q.options[recOf(q)].title }); D.verdict = 'changes'; changed(); closeMenu(); draw(); return send(); }
+    if (k === 'agent') { const key = S.id + ':' + S.round; UI.agentOpen = UI.agentOpen === key ? '' : key; keepUI(); draw(); return panel.querySelector('.agent-h')?.focus({ preventScroll: true }); }
+    if (k === 'changes') { allChanges = true; return draw(); }
+    if (k === 'left') { onlyLeft = !onlyLeft; draw(); return panel.querySelector('.sw')?.focus({ preventScroll: true }); }
+    if (k === 'del') return removeNote(id);
+    if (k === 'reopen') { reopening = id; draw(); return panel.querySelector('[data-in="rc"]')?.focus(); }
+    if (k === 'tool') return setTool(b.dataset.tool === tool && tool !== 'look' ? 'look' : b.dataset.tool);
+    if (k === 'fold') { UI.open = !UI.open; keepUI(); draw(); return (UI.open ? panel : rail).querySelector('[data-act="fold"]')?.focus(); }
+    if (k === 'frames') { UI.frames = !UI.frames; keepUI(); dirty = true; return draw(); }
+    if (k === 'group') { UI.device = UI.last[b.dataset.group] || DEVICES.find(d => d.group === b.dataset.group).id; keepUI(); draw(); return toast(t('screen_toast', { screen: deviceText() })); }
+    if (k === 'menu') return menu(b, viewMenu());
+    if (k === 'devices') return menu(b, deviceMenu());
+    if (k === 'verdict') return menu(b, [['changes', 'send'], ['approve', 'done'], ['reject', 'back']].map(([v, ic]) =>
+      `<button type="button" class="mi" role="menuitemradio" aria-checked="${(D.verdict || 'changes') === v}" data-act="set-verdict" data-v="${v}">${I(ic)}${t('v_' + v)}${I('check', 'check')}</button>`).join('') + (leftN() ? `<hr><button type="button" class="mi" role="menuitem" data-act="accept-send" data-tip="${t('accept_rec_tip')}">${I('spark')}${t('accept_rec')}<small>${leftN()}</small></button>` : ''));
+    if (k === 'send') return send();
+    if (k === 'extra') return sendExtra();
+    if (k === 'set-verdict') { D.verdict = b.dataset.v; changed(); closeMenu(); return draw(); }
+    if (k === 'set-device') { UI.device = id; UI.last[device().group] = id; keepUI(); closeMenu(); draw(); return toast(t('screen_toast', { screen: deviceText() })); }
+    if (k === 'set') { UI[b.dataset.k] = b.dataset.v; keepUI(); draw(); menu(panel.querySelector('[data-act="menu"]'), viewMenu(), true); return pop.querySelector(`[data-k="${b.dataset.k}"][data-v="${b.dataset.v}"]`)?.focus(); }
+    if (k === 'copy') { closeMenu(); return copy(); }
+    if (k === 'download') { closeMenu(); return download(); }
+  }
+  panel.addEventListener('click', act); rail.addEventListener('click', act); pop.addEventListener('click', act);
+  panel.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.classList.contains('op')) { e.preventDefault(); e.target.click(); } });
+  panel.addEventListener('input', e => {
+    const t = e.target, k = t.dataset.in; if (!k) return;
+    fit(t);
+    if (k === 'xt') { X.text = t.value; keepX(); return drawExtra(); }
+    if (k === 'qc' && !live()) { (X.answers[t.dataset.id] || (X.answers[t.dataset.id] = { choice: null, label: null, comment: '' })).comment = t.value; keepX(); drawFacts(); return drawExtra(); }
+    if (k === 'overall') D.overall = t.value;
+    if (k === 'qc') (D.answers[t.dataset.id] || (D.answers[t.dataset.id] = { choice: null, label: null, comment: '' })).comment = t.value;
+    if (k === 'nc') { const n = D.notes.find(x => x.id === t.dataset.id); if (n && mine(n)) n.comment = t.value; }
+    if (k === 'rc') D.reopened[t.dataset.id] = t.value;
+    changed();
+  });
+
+  /* ---------- меню ---------- */
+  let menuFor = null;
+  function seg(key, items) { return `<div class="seg" role="group"><span class="thumb"></span>` + items.map(([v, t]) => `<button type="button" data-act="set" data-k="${key}" data-v="${v}" aria-pressed="${UI[key] === v}">${t}</button>`).join('') + '</div>'; }
+  function viewMenu() {
+    return `<div class="brand"><img src="logo.svg" alt="" width="20" height="20"><b>FrontKick</b>${S.version ? `<small>${esc(S.version)}</small>` : ''}` +
+      (S.repo ? `<a class="gh-link" href="${esc(S.repo)}" target="_blank" rel="noopener noreferrer">${I('github')}GitHub</a>` : '') + '</div>' + seg('side', [['left', t('side_left')], ['right', t('side_right')]]) + seg('mode', [['dock', t('mode_dock')], ['float', t('mode_float')]]) +
+      `<h3>${t('theme')}</h3>` + seg('theme', [['auto', t('theme_auto')], ['light', t('theme_light')], ['dark', t('theme_dark')]]) + '<hr>' +
+      `<button type="button" class="mi" data-act="copy">${I('copy')}${t('copy_answers')}</button><button type="button" class="mi" data-act="download">${I('download')}${t('download_json')}</button><hr>` +
+      `<div class="keys"><span><kbd>J</kbd><kbd>K</kbd></span><span>${t('key_list')}</span><span><kbd>N</kbd></span><span>${t('key_next')}</span><span><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd></span><span>${t('key_pick')}</span>` +
+      `<span><kbd>C</kbd><kbd>A</kbd><kbd>T</kbd></span><span>${t('key_tools')}</span><span><kbd>F</kbd></span><span>${t('key_frames')}</span><span><kbd>\\</kbd></span><span>${t('key_fold')}</span><span><kbd>⌘</kbd><kbd>↵</kbd></span><span>${t('key_send')}</span></div>`;
+  }
+  function deviceMenu() {
+    return Object.keys(GROUPS).map(g => `<h3>${GROUPS[g]}</h3>` + DEVICES.filter(d => d.group === g).map(d =>
+      `<button type="button" class="mi" role="menuitemradio" aria-checked="${d.id === UI.device}" data-act="set-device" data-id="${d.id}">${esc(d.name)}<small>${d.w ? d.w + ' × ' + d.h : ''}</small>${I('check', 'check')}</button>`).join('')).join('');
+  }
+  function menu(anchor, html, stay) {
+    if (!stay && menuFor === anchor.dataset.act && !pop.hidden) return closeMenu();
+    pop.innerHTML = html; pop.hidden = false; menuFor = anchor.dataset.act; anchor.setAttribute('aria-expanded', 'true'); thumbs();
+    const a = anchor.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
+    let y = a.bottom + 6; if (y + h > innerHeight - 8) y = Math.max(8, a.top - h - 6);
+    put(pop, { l: Math.max(8, Math.min(a.right - w, innerWidth - w - 8)), t: y });
+    if (!stay) pop.querySelector('button')?.focus();
+  }
+  function closeMenu() { if (pop.hidden) return; pop.hidden = true; const b = document.querySelector(`[data-act="${menuFor}"][aria-expanded="true"]`); if (b) { b.setAttribute('aria-expanded', 'false'); b.focus(); } menuFor = null; }
+  document.addEventListener('pointerdown', e => { if (!pop.hidden && !pop.contains(e.target) && !e.target.closest(`[data-act="${menuFor}"]`)) closeMenu(); });
+
+  /* ---------- подсказки у значков ---------- */
+  const tip = Object.assign(document.createElement('div'), { className: 'tip', hidden: true }); document.body.append(tip);
+  let tipT = 0;
+  document.addEventListener('pointerover', e => {
+    const el = e.target.closest?.('[data-tip]'); clearTimeout(tipT); tip.hidden = true; if (!el) return;
+    tipT = setTimeout(() => {
+      if (!el.isConnected) return;
+      tip.innerHTML = esc(el.dataset.tip) + (el.dataset.key ? `<kbd>${esc(el.dataset.key)}</kbd>` : ''); tip.hidden = false;
+      const a = el.getBoundingClientRect(), w = tip.offsetWidth; let y = a.bottom + 6; if (y + 26 > innerHeight) y = a.top - 30;
+      put(tip, { l: Math.max(6, Math.min(a.left + a.width / 2 - w / 2, innerWidth - w - 6)), t: y });
+    }, 450);
+  });
+  document.addEventListener('pointerdown', () => { clearTimeout(tipT); tip.hidden = true; }, true);
+
+  /* ---------- клавиши: и в этом окне, и когда фокус внутри макета ---------- */
+  function onKey(e) {
+    const t = e.target, typing = t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !composer.contains(t)) { e.preventDefault(); return S && S.status === 'working' ? sendExtra() : send(); }
+    if (e.key === 'Escape') {
+      if (!pop.hidden) { e.preventDefault(); return closeMenu(); }
+      if (!composer.hidden) { e.preventDefault(); return closeComposer(); }
+      if (typing && panel.contains(t)) return t.blur();
+      if (tool !== 'look') { e.preventDefault(); e.stopPropagation(); return setTool('look'); }
+      if (cur) { e.preventDefault(); return collapse(); }
+      return;
+    }
+    if (typing || e.metaKey || e.ctrlKey || e.altKey || e.isComposing || !S) return;
+    const tools = { KeyV: 'look', KeyC: 'pin', KeyA: 'area', KeyT: 'text' };
+    let hit = true;
+    if (e.code === 'KeyJ') step(1); else if (e.code === 'KeyK') step(-1);
+    else if (e.code === 'KeyN') nextLeft();
+    else if (e.code === 'KeyF') { UI.frames = !UI.frames; keepUI(); dirty = true; draw(); }
+    else if (tools[e.code]) setTool(tools[e.code] === tool ? 'look' : tools[e.code]);
+    else if (e.code === 'Backslash') { UI.open = !UI.open; keepUI(); draw(); }
+    else if (/^Digit[1-9]$/.test(e.code) && cur && cur.kind === 'q') { const q = curItem(), i = +e.code.slice(5) - 1; if (q.options[i]) answer(q, i); }
+    else hit = false;
+    if (hit) { e.preventDefault(); e.stopPropagation(); }
+  }
+  window.addEventListener('keydown', onKey, true);
+
+  /* ---------- отправка и круги ---------- */
+  const leftN = () => live() ? Q().filter(q => !answered(q)).length : 0;
+  let sending = false, warned = 0, carried = false;
+  function send() {
+    if (!S || !live() || sending) return;
+    const v = D.verdict || 'changes', n = leftN();
+    /* вопрос без ответа: первое нажатие не отправляет, а показывает его; второе в течение 10 секунд отправляет как есть */
+    if (v === 'changes' && n && Date.now() - warned > 10000) {
+      warned = Date.now();
+      if (!(cur && cur.kind === 'q' && !answered(Q().find(q => q.id === cur.id) || {}))) nextLeft();
+      return toast(tn('unanswered', n), 6000);
+    }
+    warned = 0;
+    if (v === 'reject' && !D.overall.trim()) { toast(t('reject_need')); return panel.querySelector('[data-in="overall"]')?.focus(); }
+    sending = true; clearTimeout(saveT);
+    fetch(API + 'submit', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(Object.assign({}, D, { verdict: v, device: deviceText() })) })
+      .then(r => r.json().then(data => { if (!r.ok) throw new Error(data.error || t('server_refused')); return data; }))
+      .then(() => { try { localStorage.removeItem(draftKey()); } catch { /* пусто */ } setTool('look'); return load(); })
+      .then(() => toast(v === 'approve' ? t('accepted') : t('sent_to_agent')), error => toast(t('not_sent', { error: error.message })))
+      .finally(() => { sending = false; });
+  }
+  function sendExtra() {
+    if (!S || S.status !== 'working' || sending) return;
+    const answers = {}; for (const q of Q()) if (canAdd(q) && has(X.answers[q.id])) answers[q.id] = X.answers[q.id];
+    const notes = D.notes.filter(n => n.add).map(n => { const c = Object.assign({}, n); delete c.add; return c; });
+    if (!Object.keys(answers).length && !notes.length && !X.text.trim()) return toast(t('nothing_extra'));
+    sending = true; setTool('look');
+    fetch(API + 'extra', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ answers, notes, text: X.text }) })
+      .then(r => r.json().then(data => { if (!r.ok) throw new Error(data.error || t('server_refused')); return data; }))
+      .then(() => { X = { answers: {}, notes: [], text: '' }; try { localStorage.removeItem(extraKey()); } catch { /* пусто */ } return load(); })
+      .then(() => toast(t('extra_sent')), error => toast(t('extra_failed', { error: error.message })))
+      .finally(() => { sending = false; });
+  }
+  function load() {
+    return fetch(API + 'state').then(r => r.json()).then(state => {
+      const fresh = !S || S.round !== state.round;
+      S = state;
+      const lang = pickLang(state.lang || navigator.language);
+      if (lang !== LANG) { LANG = lang; staticText(); }
+      if (fresh) X = Object.assign({ answers: {}, notes: [], text: '' }, state.status === 'working' ? read(extraKey()) : null);
+      if (!live()) { D = Object.assign(blank(), state.sent || {}); if (state.status === 'working') { const sentIds = new Set(D.notes.map(n => n.id)); D.notes = [...D.notes, ...X.notes.filter(n => !sentIds.has(n.id))]; } }
+      else if (fresh) {
+        D = Object.assign(blank(), state.draft || read(draftKey())); cur = null;
+        /* недосланное из прошлого круга не теряется: комментарии и текст переезжают в новый черновик */
+        const key = `frontkick-extra:${state.id}:${state.round - 1}`, old = state.round > 1 ? read(key) : {}, ids = new Set(D.notes.map(n => n.id));
+        const carry = (old.notes || []).filter(n => !ids.has(n.id)).map(n => { const c = Object.assign({}, n); delete c.add; return c; });
+        if (carry.length || (old.text || '').trim()) {
+          D.notes.push(...carry); if ((old.text || '').trim()) D.overall = [D.overall, old.text.trim()].filter(Boolean).join('\n');
+          try { localStorage.removeItem(key); } catch { /* пусто */ }
+          carried = true;
+        }
+      }
+      if (fresh) {
+        const first = Q().find(q => !answered(q)); if (first && !S.brief.replies.length) cur = { kind: 'q', id: first.id };
+        const start = norm((first && cur && viewOf('q', first)) || S.entry);
+        if (loc() !== start || frame.src === '') { scrollAfterLoad = true; frame.src = '/' + start; } else fwin().location.reload();
+      }
+      draw();
+      if (carried) { carried = false; changed(); toast(t('carried'), 5000); }
+    });
+  }
+  /* панель обновилась на диске: вкладка перезагружается, но не посреди набора текста и не раньше, чем черновик записан */
+  let stale = false;
+  function refresh() {
+    if (!stale) return;
+    const a = document.activeElement;
+    if (!composer.hidden || editing || sending || (a && /^(TEXTAREA|INPUT)$/.test(a.tagName))) return;
+    stale = false; clearTimeout(saveT);
+    Promise.resolve(live() ? putDraft() : null).finally(() => location.reload());
+  }
+  setInterval(refresh, 1500);
+  function listen() {
+    const es = new EventSource(API + 'events');
+    es.onmessage = e => {
+      const m = JSON.parse(e.data); if (!S) return;
+      if (m.build && S.build && m.build !== S.build) { stale = true; return refresh(); }
+      if (m.round !== S.round) return load().then(() => toast(t('round_back', { n: S.round })));
+      if ((m.rev || 0) !== (S.rev || 0)) return load().then(() => toast(t('round_amended'), 4000));
+      if (m.status !== S.status || m.delivered !== S.delivered || m.progress.length !== S.progress.length) { S.status = m.status; S.delivered = m.delivered; S.progress = m.progress; draw(); }
+    };
+  }
+  function answersText() {
+    const L = [t('answers_title', { title: title() })];
+    Q().forEach((q, i) => { const a = D.answers[q.id] || {}; L.push(`${i + 1}. ${q.title}: ${a.choice == null ? t('no_answer') : q.options[a.choice].title}${(a.comment || '').trim() ? ' (' + a.comment.trim() + ')' : ''}`); });
+    D.notes.forEach(n => L.push(`${t('note_n', { n: n.n })} [${n.view}] ${n.path}: ${n.kind === 'text' ? `«${n.before}» → «${n.after}» ` : ''}${n.comment || ''}`));
+    if (D.overall.trim()) L.push(t('overall', { text: D.overall.trim() }));
+    return L.join('\n');
+  }
+  function copy() { navigator.clipboard.writeText(answersText()).then(() => toast(t('copied')), () => toast(t('no_clipboard'))); }
+  function download() {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(D, null, 2)], { type: 'application/json' }));
+    Object.assign(document.createElement('a'), { href: url, download: `${S.id}-round-${S.round}.json` }).click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  let toastT = 0;
+  function toast(text, ms) { toastEl.textContent = text; toastEl.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { toastEl.hidden = true; }, ms || 2600); }
+
+  staticText(); layout();
+  load().then(listen, () => { panel.innerHTML = `<p class="empty">${t('server_down')}</p>`; });
+  requestAnimationFrame(tick);
+})();

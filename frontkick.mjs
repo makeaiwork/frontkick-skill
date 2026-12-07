@@ -1,0 +1,378 @@
+#!/usr/bin/env node
+/* frontkick: design review in the browser. Local server and agent commands. No dependencies, Node 18+.
+
+   frontkick.mjs new   <project root> <id>                                 review folder <root>/.frontkick/<id>/, kept out of git
+   frontkick.mjs open  <review.json> [--port N] [--no-browser] [--fresh]   start the review server and open the tab
+   frontkick.mjs wait  <review.json> [--timeout sec] [--again]             wait for "Send to agent", print the answers
+   frontkick.mjs round <review.json> <round.json> [--amend]                next round: the agent's replies, new questions;
+                                                                            --amend replaces the current round until the person sends it
+   frontkick.mjs note  <review.json> "text"                                a "what I'm doing now" line in the tab
+   frontkick.mjs status <review.json>                                      where the review is now
+   frontkick.mjs stop  <review.json>                                       stop the server
+   frontkick.mjs queue <project root> [--open] [--all]                     project reviews waiting for the person or the agent
+
+   review.json may set "lang" ("ru", "en", ...): the panel speaks it, English when there is no dictionary for it.
+   Mockup and panel share one address: the panel is /__review/, everything else is the mockup itself
+   (files from target.root or a proxy to target.origin). Nothing is injected into the mockup page. */
+import http from 'node:http';
+import net from 'node:net';
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn, spawnSync } from 'node:child_process';
+
+const VERSION = '0.1.0';
+const REPO = 'https://github.com/makeaiwork/frontkick-skill';
+import { fileURLToPath } from 'node:url';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const APP = path.join(HERE, 'app');
+const [cmd, reviewArg, ...rest] = process.argv.slice(2);
+const flag = name => rest.includes('--' + name);
+const opt = (name, def) => { const i = rest.indexOf('--' + name); return i >= 0 ? rest[i + 1] : def; };
+
+if (!cmd || !reviewArg || cmd === 'help') { console.log(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('*/')[0].split('\n').slice(1).join('\n').replace('/* ', '')); process.exit(cmd ? 0 : 2); }
+const REVIEW = path.resolve(reviewArg);
+const DIR = cmd === 'queue' || cmd === 'new' ? REVIEW : path.dirname(REVIEW);
+const F = { state: path.join(DIR, 'state.json'), draft: path.join(DIR, 'draft.json'), server: path.join(DIR, 'server.json') };
+const readJson = (file, def) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return def; } };
+const writeJson = (file, data) => { const tmp = file + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(data, null, 2)); fs.renameSync(tmp, file); };
+const die = (text, code = 1) => { console.error(text); process.exit(code); };
+
+/* ---------- команды агента: говорят с уже поднятым сервером ---------- */
+async function call(route, { method = 'GET', body, timeout } = {}) {
+  const info = readJson(F.server);
+  if (!info) die('The review server is not running. First: frontkick.mjs open ' + reviewArg);
+  const ctl = new AbortController(), timer = timeout ? setTimeout(() => ctl.abort(), timeout) : null;
+  try {
+    const res = await fetch(`http://127.0.0.1:${info.port}/__review/api/${route}`, {
+      method, signal: ctl.signal, headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+    return { status: res.status, data: await res.json() };
+  } catch (error) {
+    if (error.name === 'AbortError') return { status: 0, data: null };
+    die('The review server is not responding (' + error.message + '). Start it again: frontkick.mjs open ' + reviewArg);
+  } finally { clearTimeout(timer); }
+}
+async function alive() {
+  const info = readJson(F.server);
+  if (!info) return null;
+  try { const res = await fetch(`http://127.0.0.1:${info.port}/__review/api/ping`); return res.ok ? info : null; } catch { return null; }
+}
+
+const SELF = fileURLToPath(import.meta.url);
+/* подсказки агенту: заголовки, которые не поместятся в одну строку панели; ревью при этом открывается */
+const TITLE_MAX = 36, OPTION_MAX = 30;
+function lint(brief) {
+  const out = [];
+  for (const q of brief.questions || []) {
+    if ((q.title || '').length > TITLE_MAX) out.push(`question ${q.id}: title is ${q.title.length} chars, one line fits up to ${TITLE_MAX}; move the detail to text`);
+    for (const o of q.options || []) if ((o.title || '').length > OPTION_MAX) out.push(`question ${q.id}: option "${o.title.slice(0, 24)}…" is ${o.title.length} chars, one line fits up to ${OPTION_MAX}; move the detail to note`);
+  }
+  for (const text of out) console.log('WARN ' + text);
+  if (out.length) console.log(`WARN=${out.length}  Fix the titles in the file; keeping them short matters more than keeping the wording.`);
+}
+/* где ревью сейчас, по файлам на диске: сервер для этого не нужен */
+function stage(dir) {
+  const st = readJson(path.join(dir, 'state.json'));
+  if (!st) return { key: 'human', round: 1, text: 'waiting for the person, not opened yet' };
+  const r = st.rounds[st.rounds.length - 1];
+  if (st.status === 'approved') return { key: 'done', round: st.round, text: 'accepted' };
+  if (st.status === 'review') return { key: 'human', round: st.round, text: 'waiting for the person' };
+  return r.delivered ? { key: 'agent', round: st.round, text: 'answers are with the agent, work in progress' }
+    : { key: 'answers', round: st.round, text: 'answers are in, the agent has not picked them up: ' + path.join(dir, `feedback-${r.n}.md`) };
+}
+if (cmd === 'new') {
+  const project = path.resolve(reviewArg), id = String(rest[0] || '').trim();
+  if (!/^[a-z0-9][a-z0-9._-]{0,60}$/i.test(id)) die('A review id in Latin letters is required, for example inbox-links-2: frontkick.mjs new <project root> <id>', 2);
+  if (!fs.existsSync(project)) die('No project folder: ' + project);
+  const dir = path.join(project, '.frontkick', id);
+  fs.mkdirSync(dir, { recursive: true });
+  /* папка ревью не попадает в git: строка в .gitignore, только если git её ещё не исключает */
+  const git = args => spawnSync('git', ['-C', project, ...args], { encoding: 'utf8' });
+  if (git(['rev-parse', '--is-inside-work-tree']).stdout?.trim() === 'true' && git(['check-ignore', '-q', '.frontkick/x']).status !== 0) {
+    const file = path.join(project, '.gitignore'), had = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+    fs.writeFileSync(file, had + (had && !had.endsWith('\n') ? '\n' : '') + '.frontkick/\n');
+    console.log('GITIGNORE=' + file + '  added the line .frontkick/');
+  }
+  console.log('REVIEW_JSON=' + path.join(dir, 'review.json'));
+  console.log('Next: write review.json and run frontkick.mjs open <REVIEW_JSON>; in a run without a person do not open it, the review stays in the queue.');
+} else if (cmd === 'queue') {
+  const base = path.join(path.resolve(reviewArg), '.frontkick');
+  const list = (fs.existsSync(base) ? fs.readdirSync(base) : []).map(name => path.join(base, name)).filter(dir => fs.existsSync(path.join(dir, 'review.json')))
+    .map(dir => ({ dir, file: path.join(dir, 'review.json'), review: readJson(path.join(dir, 'review.json'), {}), at: fs.statSync(path.join(dir, 'review.json')).mtimeMs, ...stage(dir) }))
+    .filter(x => flag('all') || x.key !== 'done').sort((a, b) => a.at - b.at);
+  if (!list.length) console.log('The queue is empty: no waiting reviews in ' + base + '.');
+  for (const x of list) console.log(`${x.key.toUpperCase()}  round ${x.round}  ${x.review.title || path.basename(x.dir)}: ${x.text}\n  ${x.file}`);
+  console.log(`QUEUE=${list.length} human=${list.filter(x => x.key === 'human').length} answers=${list.filter(x => x.key === 'answers').length}`);
+  /* --open: все ревью, которые ждут человека, разом во вкладках; у каждого свой порт */
+  if (flag('open')) for (const x of list.filter(x => x.key === 'human')) spawnSync(process.execPath, [SELF, 'open', x.file], { stdio: 'inherit' });
+} else if (cmd === 'open') {
+  if (!fs.existsSync(REVIEW)) die('No review file: ' + REVIEW);
+  if (!fs.existsSync(F.state)) lint(readJson(REVIEW, {}));
+  let info = await alive();
+  if (info && flag('fresh')) { await call('stop', { method: 'POST' }); info = null; await new Promise(r => setTimeout(r, 300)); }
+  if (flag('fresh')) for (const file of [F.state, F.draft]) fs.rmSync(file, { force: true });
+  if (!info) {
+    const child = spawn(process.execPath, [fileURLToPath(import.meta.url), 'serve', REVIEW, '--port', opt('port', '4400')], { detached: true, stdio: 'ignore' });
+    child.unref();
+    for (let i = 0; i < 50 && !(info = await alive()); i++) await new Promise(r => setTimeout(r, 100));
+    if (!info) die('The review server did not start.');
+  }
+  const url = `http://127.0.0.1:${info.port}/__review/`;
+  if (!flag('no-browser')) spawn(process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'explorer' : 'xdg-open', [url], { detached: true, stdio: 'ignore' }).unref();
+  console.log('REVIEW_URL=' + url);
+  console.log('Next: frontkick.mjs wait ' + reviewArg + '  (returns when the person presses "Send to agent")');
+} else if (cmd === 'wait') {
+  const until = Date.now() + Number(opt('timeout', '0')) * 1000;
+  for (;;) {
+    const left = until > Date.now() ? until - Date.now() : 0;
+    if (opt('timeout') && !left) { console.log('WAITING: the person has not sent the answers yet. Run wait again.'); process.exit(3); }
+    const { status, data } = await call('wait' + (flag('again') ? '?again=1' : ''), { timeout: Math.min(left || 50000, 50000) });
+    if (status === 200 && data?.feedback) { console.log(data.markdown); console.log('\nFEEDBACK_JSON=' + data.file); process.exit(0); }
+    if (status === 200 && data?.extra) { console.log(data.markdown); console.log('\nEXTRA_JSON=' + data.file); process.exit(0); }
+  }
+} else if (cmd === 'round') {
+  const round = readJson(path.resolve(rest[0] || ''));
+  if (!round) die('No round file, or it is not JSON: ' + rest[0]);
+  lint(round);
+  const { status, data } = await call('round', { method: 'POST', body: Object.assign({}, round, flag('amend') ? { amend: true } : {}) });
+  if (data?.extra) { console.log(data.extra.markdown); console.log('\nEXTRA_JSON=' + data.extra.file); console.log('ROUND=HOLD  Round not sent: take the follow-up into account and send the round again.'); process.exit(4); }
+  if (status !== 200) die(data?.error || 'Round not accepted.');
+  console.log('ROUND=' + data.round + (data.amended ? '  Round amended; the person\'s answers are kept.' : '') + '  The tab has updated. Next: frontkick.mjs wait ' + reviewArg);
+} else if (cmd === 'note') {
+  const { data } = await call('note', { method: 'POST', body: { text: rest[0] || '' } });
+  if (data?.extra) { console.log(data.extra.markdown); console.log('\nEXTRA_JSON=' + data.extra.file); }
+} else if (cmd === 'status') {
+  const { data } = await call('state');
+  console.log(`round=${data.round} status=${data.status} url=http://127.0.0.1:${readJson(F.server).port}/__review/`);
+} else if (cmd === 'stop') {
+  if (await alive()) await call('stop', { method: 'POST' });
+  console.log('The review server is stopped.');
+} else if (cmd === 'serve') {
+  serve();
+} else die('Unknown command: ' + cmd, 2);
+
+/* ---------- сервер ---------- */
+function serve() {
+  const review = readJson(REVIEW);
+  if (!review) die('The review file is not JSON: ' + REVIEW);
+  /* тексты, которые видит человек (ошибки в панели и во фрейме макета), — на языке ревью; без lang и без словаря — английский.
+     Заголовок и имя агента без значения в review.json подставляет сама панель на своём языке. */
+  const MSG = {
+    ru: { foreign: 'чужой источник', method: 'метод', route: 'нет такого маршрута', big: 'слишком большое тело',
+      sent: 'Этот круг уже отправлен.', extraClosed: 'Дослать можно, только пока агент работает над кругом.',
+      extraEmpty: 'Нечего досылать: поставьте комментарий, ответьте на вопрос без ответа или напишите текст.',
+      forbidden: 'нельзя', noFile: 'Нет файла: {file}', noApp: 'Приложение не отвечает на {origin}: {error}' },
+    en: { foreign: 'foreign origin', method: 'method not allowed', route: 'no such route', big: 'request body is too large',
+      sent: 'This round has already been sent.', extraClosed: 'You can send more only while the agent is working on the round.',
+      extraEmpty: 'Nothing to send: add a comment, answer an unanswered question or write some text.',
+      forbidden: 'forbidden', noFile: 'File not found: {file}', noApp: 'The app is not responding at {origin}: {error}' }
+  };
+  const lang = /^ru(?:[-_]|$)/i.test(String(review.lang || '')) ? 'ru' : 'en';
+  const say = (key, vars = {}) => MSG[lang][key].replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m));
+  const target = review.target || {};
+  const root = target.root ? path.resolve(DIR, target.root) : null;
+  const origin = target.origin ? new URL(target.origin) : null;
+  if (!root && !origin) die('review.json needs target.root (the mockup folder) or target.origin (the dev server address).');
+
+  /* рекомендованный вариант есть у каждого вопроса и всегда стоит первым: если агент указал другой номер, вариант переезжает наверх */
+  const recFirst = q => { const options = [...(q.options || [])], r = Number.isInteger(q.recommended) && options[q.recommended] ? q.recommended : 0; if (r) options.unshift(options.splice(r, 1)[0]); return { ...q, options, recommended: 0 }; };
+  const brief = source => ({ summary: source.summary || '', changes: source.changes || [], questions: (source.questions || []).map(recFirst), replies: source.replies || [] });
+  let state = readJson(F.state) || { round: 1, status: 'review', rounds: [{ n: 1, at: new Date().toISOString(), brief: brief(review), feedback: null, delivered: false }], progress: [] };
+  const current = () => state.rounds[state.rounds.length - 1];
+  const save = () => { writeJson(F.state, state); push(); };
+  /* версия панели: вкладка, открытая со старой версией, перезагружается сама */
+  const build = () => Math.max(...fs.readdirSync(APP).map(name => fs.statSync(path.join(APP, name)).mtimeMs));
+  const view = () => ({ version: VERSION, repo: REPO, build: build(), id: review.id || path.basename(DIR), title: review.title || '', agent: review.agent || '', lang: review.lang || '', entry: target.entry || '', devices: review.devices || null,
+    round: state.round, rev: current().rev || 0, status: state.status, delivered: current().delivered, brief: current().brief, sent: current().feedback, progress: state.progress,
+    previous: state.rounds.length > 1 ? state.rounds[state.rounds.length - 2].feedback : null, draft: readJson(F.draft, null) });
+
+  const streams = new Set(), waiters = new Set();
+  /* панель обновили на диске: открытые вкладки узнают об этом сразу */
+  let poke = null;
+  try { fs.watch(APP, () => { clearTimeout(poke); poke = setTimeout(() => push(), 300); }); } catch { /* без слежения вкладка узнает при следующем событии */ }
+  const event = () => `data: ${JSON.stringify({ build: build(), round: state.round, rev: current().rev || 0, status: state.status, delivered: current().delivered, progress: state.progress })}\n\n`;
+  const push = () => { for (const res of streams) res.write(event()); };
+  const delivery = () => { const r = current(); return { feedback: r.feedback, markdown: markdown(review, r), file: path.join(DIR, `feedback-${r.n}.json`) }; };
+  /* добавка: человек дослал ответ на пропущенный вопрос или комментарий, пока агент работает над кругом */
+  const pending = () => (current().extras || []).filter(x => !x.delivered);
+  const extraDelivery = () => { const r = current(), xs = pending(); for (const x of xs) x.delivered = true; save(); return { extra: true, markdown: xs.map(x => extraMarkdown(review, r, x)).join('\n\n'), file: path.join(DIR, `feedback-${r.n}-extra-${xs[xs.length - 1].n}.json`) }; };
+  const json = (res, code, data) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(data)); };
+  const body = req => new Promise((resolve, reject) => {
+    let text = '';
+    req.on('data', chunk => { text += chunk; if (text.length > 4e6) { reject(new Error(say('big'))); req.destroy(); } });
+    req.on('end', () => { try { resolve(text ? JSON.parse(text) : {}); } catch (error) { reject(error); } });
+  });
+
+  async function api(req, res, route, query) {
+    /* запись принимается только с нашей же страницы или из командной строки (без Origin) */
+    const from = req.headers.origin;
+    if (req.method !== 'GET' && from && new URL(from).host !== req.headers.host) return json(res, 403, { error: say('foreign') });
+    if (route === 'ping') return json(res, 200, { ok: true });
+    if (route === 'state') return json(res, 200, view());
+    if (route === 'events') {
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
+      res.write('retry: 1500\n\n' + event()); streams.add(res); req.on('close', () => streams.delete(res)); return;
+    }
+    if (route === 'wait') {
+      const r = current();
+      if (r.feedback && (!r.delivered || query.get('again'))) { r.delivered = true; save(); return json(res, 200, delivery()); }
+      if (r.feedback && pending().length) return json(res, 200, extraDelivery());
+      const waiter = { res }; waiters.add(waiter);
+      req.on('close', () => waiters.delete(waiter));
+      return;
+    }
+    if (req.method !== 'POST' && req.method !== 'PUT') return json(res, 405, { error: say('method') });
+    const data = await body(req);
+    if (route === 'draft') { if (state.status === 'review') writeJson(F.draft, data); return json(res, 200, { ok: true, at: new Date().toISOString() }); }
+    if (route === 'submit') {
+      if (state.status !== 'review') return json(res, 409, { error: say('sent') });
+      const r = current();
+      r.feedback = { ...data, round: r.n, sentAt: new Date().toISOString() };
+      state.status = data.verdict === 'approve' ? 'approved' : 'working'; state.progress = [];
+      writeJson(path.join(DIR, `feedback-${r.n}.json`), r.feedback);
+      fs.writeFileSync(path.join(DIR, `feedback-${r.n}.md`), markdown(review, r));
+      fs.rmSync(F.draft, { force: true });
+      if (waiters.size) { r.delivered = true; for (const w of waiters) json(w.res, 200, delivery()); waiters.clear(); }
+      save();
+      return json(res, 200, { ok: true, delivered: r.delivered });
+    }
+    if (route === 'extra') {
+      if (state.status !== 'working') return json(res, 409, { error: say('extraClosed') });
+      const r = current(), f = r.feedback, has = a => !!a && (a.choice != null || !!String(a.comment || '').trim()), answers = {};
+      for (const q of r.brief.questions) {
+        const a = (data.answers || {})[q.id]; if (!has(a) || has((f.answers || {})[q.id])) continue;
+        const choice = Number.isInteger(a.choice) && q.options[a.choice] ? a.choice : null;
+        answers[q.id] = { choice, label: choice == null ? null : q.options[choice].title, comment: String(a.comment || '').slice(0, 4000) };
+      }
+      const text = String(data.text || '').trim().slice(0, 4000);
+      /* новые комментарии к местам: номера и id не должны повторять уже отправленные */
+      const taken = new Set((f.notes || []).map(n => n.id));
+      const notes = (Array.isArray(data.notes) ? data.notes : []).filter(n => n && typeof n === 'object' && typeof n.id === 'string' && !taken.has(n.id) && taken.add(n.id)).slice(0, 200);
+      if (!Object.keys(answers).length && !notes.length && !text) return json(res, 400, { error: say('extraEmpty') });
+      const x = { n: (r.extras || []).length + 1, at: new Date().toISOString(), answers, notes, text, delivered: false };
+      r.extras = [...(r.extras || []), x];
+      f.answers = { ...(f.answers || {}), ...answers };
+      f.notes = [...(f.notes || []), ...notes];
+      f.extras = r.extras.map(e => ({ n: e.n, at: e.at, answers: e.answers, notes: (e.notes || []).map(n => n.id), text: e.text }));
+      writeJson(path.join(DIR, `feedback-${r.n}.json`), f);
+      writeJson(path.join(DIR, `feedback-${r.n}-extra-${x.n}.json`), { round: r.n, n: x.n, at: x.at, answers, notes, text });
+      fs.writeFileSync(path.join(DIR, `feedback-${r.n}.md`), markdown(review, r));
+      const got = waiters.size > 0;
+      if (got) { const d = extraDelivery(); for (const w of waiters) json(w.res, 200, d); waiters.clear(); } else save();
+      return json(res, 200, { ok: true, delivered: got });
+    }
+    if (route === 'round') {
+      /* дополнить круг, который человек ещё смотрит: новые вопросы и ответы приходят без нового круга, черновик человека цел */
+      if (data.amend) {
+        if (current().feedback) return json(res, 409, { error: 'The person has already sent this round. Send a new round without --amend.' });
+        const r = current(); r.brief = brief(data); r.rev = (r.rev || 0) + 1; save();
+        return json(res, 200, { round: state.round, amended: true });
+      }
+      if (!current().feedback) return json(res, 409, { error: 'The person has not sent answers to the current round yet.' });
+      if (pending().length) return json(res, 409, { error: 'The person sent more answers after submitting. Take them into account and send the round again.', extra: extraDelivery() });
+      state.round += 1; state.status = 'review'; state.progress = [];
+      state.rounds.push({ n: state.round, at: new Date().toISOString(), brief: brief(data), feedback: null, delivered: false });
+      save();
+      return json(res, 200, { round: state.round });
+    }
+    if (route === 'note') { if (data.text) state.progress.push({ text: String(data.text).slice(0, 200), at: new Date().toISOString() }); save(); return json(res, 200, { ok: true, extra: pending().length ? extraDelivery() : null }); }
+    if (route === 'stop') { json(res, 200, { ok: true }); fs.rmSync(F.server, { force: true }); setTimeout(() => process.exit(0), 50); return; }
+    json(res, 404, { error: say('route') });
+  }
+
+  const MIME = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', mjs: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', json: 'application/json; charset=utf-8',
+    svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', ico: 'image/x-icon', woff2: 'font/woff2', woff: 'font/woff', ttf: 'font/ttf', txt: 'text/plain; charset=utf-8' };
+  function file(res, base, rel) {
+    let full = path.join(base, decodeURIComponent(rel));
+    if (full !== base && !full.startsWith(base + path.sep)) { res.writeHead(403); return res.end(say('forbidden')); }
+    if (fs.existsSync(full) && fs.statSync(full).isDirectory()) full = path.join(full, 'index.html');
+    if (!fs.existsSync(full)) { res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }); return res.end(say('noFile', { file: rel })); }
+    res.writeHead(200, { 'content-type': MIME[path.extname(full).slice(1).toLowerCase()] || 'application/octet-stream', 'cache-control': 'no-store' });
+    fs.createReadStream(full).pipe(res);
+  }
+  function proxy(req, res) {
+    const out = http.request({ host: origin.hostname, port: origin.port || 80, path: req.url, method: req.method, headers: { ...req.headers, host: origin.host } }, back => {
+      const headers = { ...back.headers };
+      /* панель показывает страницу во фрейме: запреты на фрейм снимаются, тело не меняется */
+      delete headers['content-security-policy']; delete headers['content-security-policy-report-only']; delete headers['x-frame-options'];
+      if (headers.location) headers.location = headers.location.replace(origin.origin, 'http://' + req.headers.host);
+      res.writeHead(back.statusCode, headers); back.pipe(res);
+    });
+    out.on('error', error => { res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' }); res.end(say('noApp', { origin: origin.origin, error: error.message })); });
+    req.pipe(out);
+  }
+
+  /* только свой адрес на петле: чужой сайт с подменой DNS (DNS rebinding) не прочитает ни ревью, ни файлы проекта */
+  const okHost = h => ['127.0.0.1', 'localhost', '[::1]'].some(name => h === `${name}:${port}`);
+  const server = http.createServer((req, res) => {
+    if (!okHost(req.headers.host)) { res.writeHead(421, { 'content-type': 'text/plain; charset=utf-8' }); return res.end('Misdirected request'); }
+    const url = new URL(req.url, 'http://x');
+    if (url.pathname === '/__review') { res.writeHead(302, { location: '/__review/' }); return res.end(); }
+    if (url.pathname.startsWith('/__review/api/')) return api(req, res, url.pathname.slice(14), url.searchParams).catch(error => json(res, 400, { error: error.message }));
+    if (url.pathname.startsWith('/__review/')) return file(res, APP, url.pathname.slice(10) || 'index.html');
+    return root ? file(res, root, url.pathname.slice(1)) : proxy(req, res);
+  });
+  /* горячая перезагрузка dev-сервера (WebSocket) идёт насквозь */
+  server.on('upgrade', (req, socket, head) => {
+    if (!origin || !okHost(req.headers.host)) return socket.destroy();
+    const up = net.connect(origin.port || 80, origin.hostname, () => {
+      up.write(`${req.method} ${req.url} HTTP/1.1\r\n` + Object.entries({ ...req.headers, host: origin.host }).map(([k, v]) => `${k}: ${v}\r\n`).join('') + '\r\n');
+      up.write(head); socket.pipe(up).pipe(socket);
+    });
+    up.on('error', () => socket.destroy()); socket.on('error', () => up.destroy());
+  });
+  let port = Number(opt('port', '4400'));
+  server.on('error', error => { if (error.code === 'EADDRINUSE' && port < 4499) server.listen(++port, '127.0.0.1'); else die('Port is busy: ' + error.message); });
+  server.on('listening', () => { writeJson(F.server, { port, pid: process.pid, review: REVIEW }); writeJson(F.state, state); });
+  server.listen(port, '127.0.0.1');
+}
+
+/* Ответы человека одним текстом: его читает агент после wait */
+function markdown(review, round) {
+  const f = round.feedback, b = round.brief, L = [];
+  if (!f) return '';
+  const verdict = { approve: 'accepted as is', changes: 'to work, with changes', reject: 'not accepted, redo' }[f.verdict] || 'to work';
+  L.push(`# ${review.title || 'Review'}: round ${round.n}`, '', `Outcome: ${verdict}`);
+  if ((f.overall || '').trim()) L.push('', 'Overall: ' + f.overall.trim());
+  if (b.questions.length) {
+    L.push('', '## Answers to questions');
+    for (const q of b.questions) {
+      const a = (f.answers || {})[q.id] || {}, rec = q.recommended ?? 0, picked = a.choice == null ? null : q.options[a.choice];
+      L.push(`- ${q.id}. ${q.title}: ` + (picked ? `**${picked.title}**` + (a.choice === rec ? ' (recommended)' : ` (not recommended; recommended was "${q.options[rec]?.title}")`) : 'no answer'));
+      if ((a.comment || '').trim()) L.push(`  Comment: ${a.comment.trim()}`);
+    }
+  }
+  const back = Object.entries(f.reopened || {}).filter(([, text]) => (text || '').trim());
+  if (back.length) { L.push('', '## Replies to the agent and items sent back for rework'); for (const [id, text] of back) L.push(`- ${id}: ${text.trim()}`); }
+  if ((f.notes || []).length) {
+    L.push('', '## Comments on the mockup');
+    for (const n of f.notes) L.push(...noteLines(n));
+  }
+  for (const x of f.extras || []) if ((x.text || '').trim()) L.push('', `Added after sending (${x.n}): ${x.text.trim()}`);
+  return L.join('\n');
+}
+function noteLines(n) {
+  const kind = { pin: 'element', area: 'area', text: 'text edit' }[n.kind] || n.kind, L = [];
+  L.push(`- ${n.id} (${kind}), page \`${n.view}\`, screen ${n.device}`);
+  L.push(`  Place: ${n.quote ? '"' + n.quote + '" ' : ''}\`${n.path}\`` + (n.box ? `, frame ${n.box.w}×${n.box.h} px offset ${n.box.dx},${n.box.dy} from the element` : ''));
+  if (n.kind === 'text') L.push(`  Before: "${n.before}"`, `  After: "${n.after}"`);
+  if ((n.comment || '').trim()) L.push(`  Comment: ${n.comment.trim()}`);
+  return L;
+}
+/* Добавка одним текстом: что человек дослал, пока агент работал */
+function extraMarkdown(review, round, x) {
+  const L = [`# ${review.title || 'Review'}: round ${round.n}, follow-up ${x.n}`, '', 'The person sent more after submitting. Take it into account in the current work.'];
+  const ids = Object.keys(x.answers || {});
+  if (ids.length) {
+    L.push('', '## Answers to skipped questions');
+    for (const q of round.brief.questions) {
+      const a = x.answers[q.id]; if (!a) continue;
+      const rec = q.recommended ?? 0, picked = a.choice == null ? null : q.options[a.choice];
+      L.push(`- ${q.id}. ${q.title}: ` + (picked ? `**${picked.title}**` + (a.choice === rec ? ' (recommended)' : ` (not recommended; recommended was "${q.options[rec]?.title}")`) : 'own answer'));
+      if ((a.comment || '').trim()) L.push(`  Comment: ${a.comment.trim()}`);
+    }
+  }
+  if ((x.notes || []).length) { L.push('', '## New comments on the mockup'); for (const n of x.notes) L.push(...noteLines(n)); }
+  if ((x.text || '').trim()) L.push('', 'Overall: ' + x.text.trim());
+  return L.join('\n');
+}

@@ -1,0 +1,139 @@
+---
+name: frontkick
+description: Local design review in the browser. After a noticeable interface change (HTML mockup, a screen of a running app, layout, styles, interface copy) the agent opens the FrontKick panel next to the mockup; the person answers the agent's questions, pins comments to places, outlines areas, edits text in place and presses "Send to agent"; the agent gets the answers and continues. Use after every noticeable design change, when choosing between design options, and when the user says "frontkick", "open frontkick", "design review", "review the design", "show me the design", «frontkick», «покажи в frontkick», «открой ревью», «открой накопленные ревью». Not for trifles (a typo, a single margin) and not for changes with no visible result.
+---
+
+# FrontKick: design review in the browser
+
+You show the person your interface work in their browser and get the answers straight back into the session. On the left or full screen is the mockup or the running app, next to it a panel: what you did, your questions with options, their comments on places. The "Send to agent" button returns a text with the answers to you. The tab stays open: you make changes, send the next round, the person accepts or sends it back.
+
+Everything lives in the folder of this file: `frontkick.mjs` (server and commands, Node 18+, no dependencies) and `app/` (the panel). Below, `FK` means the full path to `frontkick.mjs` in the folder of this file.
+
+## Language
+
+The panel UI is shown in the user's language.
+
+- Write everything the person reads in the review in the language the user writes to you in: the review `title`, round `summary`, `changes`, `replies`, question titles, `text`, options, `note`, `pro`, `con`.
+- When creating the review, set `"lang"` in `review.json` to that language's code, for example `"ru"` or `"en"`. Without `"lang"` the panel follows the browser language.
+- Built-in UI languages: Russian and English. For other languages the panel chrome falls back to English, while your content stays in the user's language.
+- The person's answers come back verbatim, in whatever language they wrote them. CLI output (tokens, headings of the feedback text, messages) is in English.
+
+## When to open
+
+- After every noticeable design change: a new or reworked screen, block, state, layout, interface copy.
+- When there is a fork the person decides: layout options, behaviour, wording.
+- When the person asks to show it, to open a review, or names frontkick.
+
+Do not open it for a trifle (a typo, a single margin, renaming a class) or when there is no visible result.
+
+Ask as many questions per round as there are decisions that really belong to the person: there is no limit on their number (the tool owner's decision). When there are more than eight questions, give them a `group` by screen or topic.
+
+## Workflow
+
+1. **Review folder.** `node FK new <project root> <id>`, where the id is in Latin letters and meaningful, for example `inbox-links-2`. The command creates `<root>/.frontkick/<id>/`, adds `.frontkick/` to `.gitignore` if git does not ignore it yet (then it prints `GITIGNORE=<path>  added the line .frontkick/`), and prints `REVIEW_JSON=<path>`. Do not commit the `.frontkick/` folder.
+2. **Brief.** Write `review.json` at that path (format below). Before that, make sure every page from `view` opens and every selector from `areas` is found on it.
+3. **Open.** `node FK open <REVIEW_JSON>` starts the server on `127.0.0.1` (port from 4400) and opens a tab for the person. The address is printed as the line `REVIEW_URL=`.
+4. **Wait.** `node FK wait <REVIEW_JSON>` returns when the person presses "Send to agent", and prints their answers as text plus the line `FEEDBACK_JSON=<path>`.
+   - Claude Code: run `wait` through Bash with `run_in_background: true`, briefly tell the person the review is open, and end your turn. When they send the answers, a notification arrives, and the answers are in the command output.
+   - Codex and environments without background commands: `node FK wait <REVIEW_JSON> --timeout 540`. Exit code 3 (it prints `WAITING: the person has not sent the answers yet. Run wait again.`) means "not sent yet": run it again. While waiting, do not change anything in the mockup.
+   - `wait --again` prints the answers of the current round once more, even if you already picked them up.
+5. **Work on the answers.** While you make changes, write short progress lines to the person in the tab: `node FK note <REVIEW_JSON> "Moving the links to the header"`. One line per noticeable step (up to 200 characters).
+   - **Follow-up.** While you work, the person keeps reviewing: adds new comments on places, answers questions that went without an answer, writes text, and presses "Send follow-up". The follow-up arrives as text with the line `EXTRA_JSON=<path>`; take it into account in the current work without waiting for the round. In `round-N.json`, reply to the follow-up comments in `replies` the same way as to the others.
+   - Claude Code: right after getting the answers, start `wait` in the background again. It returns either with a follow-up (take it into account and start `wait` again) or already with the answers to the next round, so no second `wait` is needed after `round`.
+   - Codex and environments without background commands: the follow-up is printed by `note` (after your progress line) and by `round`.
+6. **Next round.** Write `round-N.json` next to `review.json` and send it: `node FK round <REVIEW_JSON> <round-N.json>`. On success it prints `ROUND=<n>  The tab has updated.` and the tab updates by itself. Run `wait` again if it is not already running. If the person managed to send a follow-up you have not seen, `round` does not send the round: it prints the follow-up and `ROUND=HOLD  Round not sent: take the follow-up into account and send the round again.` (exit code 4). Take the follow-up into account, fix the round file and send it again.
+   **Amend a round** the person is still looking at (they asked for one more option, you found something to ask): `node FK round <REVIEW_JSON> <round-N.json> --amend`. The file replaces the current round entirely (put everything in it: both the previous and the new content), the person's answers and marks are kept, the tab pulls the round in by itself; the output says `Round amended; the person's answers are kept.` Once the person has sent the round, `--amend` is no longer accepted (`The person has already sent this round. Send a new round without --amend.`): send a new round.
+7. **End.** The outcome "accepted as is" (in the answers: `Outcome: accepted as is`) closes the review: `node FK stop <REVIEW_JSON>`. The outcome "to work, with changes" (`Outcome: to work, with changes`) means another round. The outcome "not accepted, redo" (`Outcome: not accepted, redo`) means the approach is wrong: reread the comments and change the solution instead of polishing the old one.
+
+`node FK status <REVIEW_JSON>` shows the round and state (`round=<n> status=<review|working|approved> url=<address>`). If the server does not respond (reboot, closed terminal), `open` starts it again from the same place: rounds and answers live in the review folder. `open --fresh` throws away the person's progress (state and draft) and starts the review from round 1; `open --port N` picks the starting port, `open --no-browser` starts the server without opening a tab.
+
+Errors print a message and exit with code 1; a wrong command or missing arguments exit with code 2.
+
+## review.json
+
+```json
+{
+  "title": "Inbox: links to the email and the deal",
+  "agent": "Claude",
+  "lang": "en",
+  "target": { "root": "../../design-prototype/redesign", "entry": "inbox.html?sc=review" },
+  "summary": "One or two sentences: what is shown and what is needed from the person.",
+  "changes": [
+    { "title": "Links moved to the card header", "note": "they used to be in the footer", "view": "inbox.html?sc=review", "areas": [".d-top .links"], "state": "done" }
+  ],
+  "questions": [
+    {
+      "id": "links", "group": "Card", "title": "Where to open the email and deal?",
+      "text": "An optional clarification in one sentence.",
+      "view": "inbox.html?sc=review", "areas": [".d-top .links"],
+      "options": [
+        { "title": "In the header, as a row", "note": "What changes for the person.", "pro": ["Visible right away"], "con": ["Header one line taller"], "view": "inbox.html?sc=review&layout=row" },
+        { "title": "In the \"More\" menu", "pro": ["Header does not grow"], "con": ["One extra click"], "view": "inbox.html?sc=review&layout=menu" }
+      ]
+    }
+  ]
+}
+```
+
+- `target.root`: the mockup folder, a path from the review folder (the project root is `../..` from there). Instead of it, `target.origin` for a running app: `"origin": "http://127.0.0.1:3000"`. `target.entry`: the page that opens first.
+- `lang`: the language code of the user (see "Language").
+- `view`: a page address relative to `root` or `origin`, with parameters and an anchor. Options of one screen differ by address: a parameter, an anchor or a separate file. The panel injects nothing into the page, so the mockup itself must draw the option.
+- `areas`: CSS selectors of the places in question; the panel outlines them with a blue frame with the question number. A list item is a string, or `{ "sel": ["#exact", ".fallback"] }` (the first one found), or `{ "sel": ".row", "all": true }` (one common frame around everything found).
+- `changes`: what was done, one line per change. `title` up to 50 characters, `note` a short clarification; with `view` or `areas` the line becomes a "show" button.
+- `questions`: real decisions, not "do you like it". Each has an `id` (Latin letters, does not change between rounds) and `options` with at least two options. **Every question has an option you recommend, and it goes first in `options`.** Do not ask a question without your own recommendation: first decide what you would advise yourself. You do not need to write the `recommended` field; if it names a different index, the panel moves that option to the top by itself. `pro` and `con`: one or two short phrases each. `view` on an option is needed when the option can be shown: the person switches the mockup with the eye button next to the option.
+- **A question title fits one line: up to 36 characters.** Everything that does not fit (a condition, a clarification, an example) goes to `text`. An option title also fits one line: up to 30 characters, the rest goes to `note`. The `open` and `round` commands print `WARN` lines for longer titles (`WARN question <id>: title is N chars, one line fits up to 36; move the detail to text`, then `WARN=<count>`): shorten them and write the file again before opening. Wrapping to a second line is acceptable only when it cannot be said shorter.
+- All texts in the user's language, short, without explaining the obvious.
+
+## What comes back in the answers
+
+`wait` prints text (also saved as `feedback-N.md` in the review folder) and the path to `feedback-N.json`.
+
+The text starts with `# <title>: round N` and `Outcome: ...`, then, when present, `Overall: ...` and the sections `## Answers to questions`, `## Replies to the agent and items sent back for rework`, `## Comments on the mockup`, and lines `Added after sending (n): ...`. A follow-up starts with `# <title>: round N, follow-up n` and has the sections `## Answers to skipped questions` and `## New comments on the mockup`.
+
+- **Answers to questions.** The chosen option in bold and a mark whether it is the recommended one: `(recommended)` or `(not recommended; recommended was "...")`; a question may have a comment (`Comment: ...`) instead of a choice or together with it. A question with no answer and no comment (`no answer`) stays open: decide it yourself by your recommendation and say so in the next round, or ask it again. The person can answer it with a follow-up while you work.
+- **Comments on places** (`notes`), each with an `id` (`n1`, `n2`...), page `view`, screen `device`, selector `path`:
+  - `pin` (in the text: `element`): a comment on an element, `quote` with its text;
+  - `area` (in the text: `area`): a frame, `box` with the offset and size in pixels from the element `path`;
+  - `text` (in the text: `text edit`): an in-place text edit, `before` and `after` (`Before: "..."`, `After: "..."`). Copy `after` into the source verbatim, unless the person wrote otherwise.
+- **Overall** (`overall`) and the **outcome** (`verdict`: `changes`, `approve`, `reject`).
+- **Sent back** (`reopened`): the person's replies to your replies of the previous round, by note `id`.
+
+Find the place in the source by `path` and `quote`, not by guessing. A comment on an element may refer to any state of the page: look at `view`.
+
+## round-N.json
+
+```json
+{
+  "summary": "What changed since the previous round, in one or two sentences.",
+  "changes": [{ "title": "Links in the header, as a row", "view": "inbox.html?sc=review&layout=row", "areas": [".d-top .links"], "state": "done" }],
+  "replies": [
+    { "to": "n2", "state": "done", "text": "Margin reduced to 8 px.", "view": "inbox.html?sc=review", "areas": [".d-foot"] },
+    { "to": "n3", "state": "question", "text": "Remove the button entirely or hide it in the menu?" }
+  ],
+  "questions": []
+}
+```
+
+`replies` answer the notes of the previous round: `state` is one of `done` (done), `partly` (partly done, say what is left), `declined` (not done, say why), `question` (the person's answer is needed). Every note needs a substantive reply. The person accepts the reply or sends it back for rework; items sent back arrive in the next answers. `questions` in a new round are only new or re-asked ones.
+
+## Running app
+
+Start the dev server by the project's rules, and set `origin` and `entry` in `target`. FrontKick opens the app through itself at its own address: login, cookies and hot reload work, and the bans on showing it in a frame are lifted only for this tab. The person can log in and reach the needed state themselves; `view` in a note shows which page they were on. If the needed state cannot be reached by an address, describe in `summary` how to get there.
+
+## Run without a person
+
+If there is no person in the session (an autonomous task-queue run, a pipeline subagent, CI) or they said they stepped away:
+
+- do steps 1 and 2 (the folder and `review.json`) and **do not open** the tab, do not start the server, do not run `wait`;
+- close the task as usual, and name the path to `review.json` in one line of your report;
+- changes from the person's future answers go as a separate task.
+
+`node FK queue <project root>` prints the project's waiting reviews, one per line: `HUMAN` (waiting for the person), `ANSWERS` (the person answered, the agent has not picked up the answers; the path to `feedback-N.md` is in the line), `AGENT` (in progress), and finally `QUEUE=<n> human=<n> answers=<n>`. `queue --all` also lists accepted reviews (`DONE`). When the person asks to open the accumulated reviews, take the list and open them one at a time (`open`, `wait`, work on the answers, rounds until accepted), then the next one. `queue --open` opens all reviews waiting for the person at once, if they ask for that. Start reviews with the `ANSWERS` status by reading `feedback-N.md`.
+
+## Limits
+
+- One server per review, ports 4400–4499, only `127.0.0.1`. When done, stop it (`stop`).
+- One review per task; new changes to the same task go as rounds, not as a new review.
+- The panel does not see pages from another address inside the mockup (a foreign iframe): frames and comments on places are unavailable there.
+- The panel has no "before and after" comparison and no screenshots: show options by addresses.
+- Do not touch the files `state.json`, `draft.json`, `server.json` in the review folder: the server maintains them.
