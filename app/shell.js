@@ -658,6 +658,8 @@
   function draw() {
     if (!S) return;
     const b = S.brief, list = panel.querySelector('.list'), top = list ? list.scrollTop : 0, a = document.activeElement;
+    /* шаги агента в подвале прокручиваются сами по себе: держим низ, если человек не листал вверх */
+    const wk0 = panel.querySelector('.steps.wk'), wkTop = wk0 && wk0.scrollTop + wk0.clientHeight < wk0.scrollHeight - 4 ? wk0.scrollTop : null;
     const keep = a && panel.contains(a) && a.dataset.in ? { k: a.dataset.in, id: a.dataset.id || '', s: a.selectionStart, e: a.selectionEnd } : null;
     /* длинный список «что сделал» не выталкивает вопросы за край: три строки и «ещё N» */
     const shownChanges = b.changes.length > 4 && !allChanges && !(cur && cur.kind === 'c' && cur.id >= 3) ? 3 : b.changes.length;
@@ -693,6 +695,7 @@
       : canMark() ? `<p class="empty">${t('empty_mark')}</p>` : `<p class="empty">${t('empty_none')}</p>`);
     panel.innerHTML = h + '</div>' + footHtml();
     panel.querySelector('.list').scrollTop = top;
+    const wk = panel.querySelector('.steps.wk'); if (wk) { wk.scrollTop = wkTop === null ? wk.scrollHeight : wkTop; wk.classList.toggle('cut', wk.scrollTop > 0); }
     panel.querySelectorAll('textarea').forEach(fit);
     if (keep) { const el = panel.querySelector(`[data-in="${keep.k}"]` + (keep.id ? `[data-id="${CSS.escape(keep.id)}"]` : '')); if (el) { el.focus({ preventScroll: true }); try { el.setSelectionRange(keep.s, keep.e); } catch { /* не поле */ } } }
     rail.innerHTML = `<button type="button" class="grip" aria-label="${t('grip')}" data-tip="${t('grip_tip')}">${I('grip')}</button><button type="button" class="ib" data-act="fold" aria-label="${t('open_panel')}" data-tip="${t('open_panel')}" data-key="\\">${I(UI.side === 'right' ? 'foldl' : 'foldr')}</button><hr>` + toolsHtml() + framesHtml() +
@@ -862,6 +865,7 @@
     if (hit) { e.preventDefault(); e.stopPropagation(); }
   }
   window.addEventListener('keydown', onKey, true);
+  panel.addEventListener('scroll', e => { if (e.target.classList && e.target.classList.contains('wk')) e.target.classList.toggle('cut', e.target.scrollTop > 0); }, true);
 
   /* ---------- отправка и круги ---------- */
   const leftN = () => live() ? Q().filter(q => !answered(q)).length : 0;

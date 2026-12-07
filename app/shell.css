@@ -389,7 +389,8 @@ button.step[aria-current='true'] { white-space: normal; }
 .orbit .track { stroke: color-mix(in srgb, var(--fg) 9%, transparent); }
 .orbit .run { stroke: var(--ag); stroke-linecap: round; stroke-dasharray: 26 100; transform-origin: 17px 17px; animation: fk-orbit 1.4s linear infinite; }
 @keyframes fk-orbit { to { transform: rotate(1turn); } }
-.steps.wk { margin: 0 2px 2px 4px; }
+.steps.wk { max-height: min(132px, 24vh); margin: 0 2px 2px 4px; padding-top: 2px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.steps.wk.cut { -webkit-mask: linear-gradient(transparent, #000 22px); mask: linear-gradient(transparent, #000 22px); }
 .steps.wk .now .dot { background: var(--ag); box-shadow: 0 0 0 1.5px var(--ag); }
 .steps.wk .now .step { color: var(--fg); }
 .steps.wk .step { color: var(--fg2); font-size: 12.5px; line-height: 18px; white-space: normal; overflow-wrap: anywhere; }
