@@ -114,7 +114,12 @@ if (cmd === 'install') {
     console.log(`LINKED=${link}  ${agent}`);
   }
   const p = prefs();
-  console.log(p.use ? `SETUP=${p.use}  Already set up; to change it, ask your agent to "set up frontkick".` : 'SETUP=none  Next: ask your agent to "set up frontkick". It asks how you work on design and when to open FrontKick.');
+  if (p.use) {
+    console.log(`SETUP=${p.use} scope=${p.scope}${p.scope === 'project' ? ' root=' + p.root : ''} design=${(p.design || []).join(',') || '-'}`);
+    console.log(`Agent: this machine was set up before, so no questions now. Tell the person what is set (open FrontKick ${p.use === 'always' ? 'always' : 'only on request'}, ${p.scope === 'project' ? 'in ' + p.root : 'in all projects'}) and that they can change it: ask you to "set up frontkick" (see "Setup" in ${SKILL_MD}).`);
+  } else {
+    console.log(`SETUP=none  Agent: now ask the person the three setup questions, then run setup --use. Read "Setup" in ${SKILL_MD}.`);
+  }
   process.exit(0);
 }
 if (cmd === 'setup') {
