@@ -42,6 +42,7 @@
     eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>',
     check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
     warn: '<path d="M12 4.5 21 19.5H3z"/><path d="M12 10v4M12 17h.01"/>',
+    close: '<path d="m6.5 6.5 11 11M17.5 6.5l-11 11"/>', ext: '<path d="M9 6.5h8.5V15M17 7 7 17"/>',
     done: '<circle cx="12" cy="12" r="8.5"/><path d="m8.2 12.3 2.6 2.6 5-5.3"/>',
     back: '<path d="M8 8H4V4M4.6 8a8 8 0 1 1-.5 6"/>',
     spark: '<path d="M12 3.5 13.8 10l6.7 2-6.7 2L12 20.5 10.2 14l-6.7-2 6.7-2z"/>',
@@ -754,6 +755,7 @@
     panel.querySelector('.list').scrollTop = top;
     const wk = panel.querySelector('.steps.wk'); if (wk) { wk.scrollTop = wkTop === null ? wk.scrollHeight : wkTop; wk.classList.toggle('cut', wk.scrollTop > 0); }
     panel.querySelectorAll('textarea').forEach(fit);
+    const head = panel.querySelector('.title'); if (head && head.scrollHeight > head.clientHeight + 1) head.dataset.tip = title();
     if (keep) { const el = panel.querySelector(`[data-in="${keep.k}"]` + (keep.id ? `[data-id="${CSS.escape(keep.id)}"]` : '')); if (el) { el.focus({ preventScroll: true }); try { el.setSelectionRange(keep.s, keep.e); } catch { /* не поле */ } } }
     rail.innerHTML = `<button type="button" class="grip" aria-label="${t('grip')}" data-tip="${t('grip_tip')}">${I('grip')}</button><button type="button" class="ib" data-act="fold" aria-label="${t('open_panel')}" data-tip="${t('open_panel')}" data-key="\\">${I(UI.side === 'right' ? 'foldl' : 'foldr')}</button><hr>` + toolsHtml() + framesHtml() +
       `<hr><span class="cnt" aria-label="${t('answered_label')}"><span data-n="q"></span></span><span class="cnt me" aria-label="${t('comments')}">${I('pin')}<span data-n="n"></span></span>` +
@@ -839,6 +841,7 @@
     }
     if (k === 'update') return update(b);
     if (k === 'check-upd') return checkUpd();
+    if (k === 'notes') return notesWin(b.dataset.m);
     if (k === 'copy') { closeMenu(); return copy(); }
     if (k === 'download') { closeMenu(); return download(); }
   }
@@ -873,7 +876,7 @@
     fetch(API + 'update', { method: 'POST' }).then(r => r.json()).then(r => {
       if (!r.ok) return fail(t(r.reason === 'dirty' ? 'upd_dirty' : r.reason === 'not_git' ? 'upd_notgit' : 'upd_fail', { command: r.command || '', detail: r.detail || '' }));
       if (r.version === r.from) { updating = false; S.update = null; closeMenu(); draw(); return toast(t('upd_same', { v: r.version })); }
-      try { sessionStorage.setItem('frontkick-updated', r.version); } catch { /* без хранилища — без тоста */ }
+      try { sessionStorage.setItem('frontkick-updated', r.version); sessionStorage.setItem('frontkick-updated-from', r.from); } catch { /* без хранилища — без тоста */ }
       const ping = () => fetch(API + 'ping', { cache: 'no-store' }).then(x => { if (!x.ok) throw 0; }).then(() => Promise.resolve(live() ? putDraft() : null).finally(() => location.reload()), () => setTimeout(ping, 250));
       setTimeout(ping, 700);
     }, () => fail(t('upd_fail', { command: '', detail: '' })));
@@ -886,7 +889,7 @@
     return `<div class="brand"><img src="logo.svg" alt="" width="20" height="20"><b>FrontKick</b>${S.version ? `<small>${esc(S.version)}</small>` : ''}` +
       `<button type="button" class="chk${chk === 'busy' ? ' spin' : ''}" data-act="check-upd" aria-label="${chk === 'busy' ? t('upd_checking') : t('upd_check_now')}" data-tip="${t('upd_check_now')}"${chk === 'busy' ? ' aria-disabled="true"' : ''}>${I('reload')}</button>` +
       (S.repo ? `<a class="gh-link" href="${esc(S.repo)}" target="_blank" rel="noopener noreferrer">${I('github')}GitHub</a>` : '') + '</div>' +
-      (S.update ? `<div class="upd-row"><span class="upd-dot" aria-hidden="true"></span><span class="upd-t"><b>${t('upd_new', { v: esc(S.update.latest) })}</b><a href="${esc(S.update.url)}" target="_blank" rel="noopener noreferrer">${t('upd_notes')}</a></span><button type="button" class="upd-b" data-act="update"${updating ? ' disabled' : ''}>${updating ? t('upd_going') : t('upd_btn')}</button></div>` : '') +
+      (S.update ? `<div class="upd-row"><span class="upd-dot" aria-hidden="true"></span><span class="upd-t"><b>${t('upd_new', { v: esc(S.update.latest) })}</b><button type="button" class="wn-tg" data-act="notes" data-m="next">${t('upd_notes')}</button></span><button type="button" class="upd-b" data-act="update"${updating ? ' disabled' : ''}>${updating ? t('upd_going') : t('upd_btn')}</button></div>` : '') +
       (!S.update && (chk === 'latest' || chk === 'error') ? `<div class="chk-slot${chk === 'error' ? ' bad' : ''}" role="status">${I(chk === 'error' ? 'warn' : 'check')}<span>${chk === 'error' ? t('upd_check_fail') : t('upd_latest')}</span>${chk === 'latest' ? `<small>${t('upd_just')}</small>` : ''}</div>` : '') +
       `<h3>${t('side')}</h3>` + seg('side', [['left', t('side_left'), 'left'], ['right', t('side_right'), 'right']], t('side')) +
       `<h3>${t('mode')}</h3>` + seg('mode', [['dock', t('mode_dock_s'), 'beside'], ['float', t('mode_float_s'), 'over']], t('mode')) +
@@ -895,6 +898,7 @@
         `<button type="button" class="mi tg" role="switch" aria-checked="${expand()}" data-act="pref" data-k="expand" data-v="${!expand()}">${I('expand')}<span>${t('expand')}</span><span class="track"><span class="knob"></span></span></button>` +
         `<button type="button" class="mi tg" role="switch" aria-checked="${pref('updates')}" data-act="pref" data-k="updates" data-v="${!pref('updates')}">${I('reload')}<span>${t('upd_check')}</span><span class="track"><span class="knob"></span></span></button>` : '') +
       `<button type="button" class="mi" data-act="copy">${I('copy')}${t('copy_answers')}</button><button type="button" class="mi" data-act="download">${I('download')}${t('download_json')}</button><hr>` +
+      (S.notes ? `<button type="button" class="mi" data-act="notes" data-m="local">${I('spark')}<span>${t('wn_row', { v: esc(S.version) })}</span></button>` : '') +
       `<button type="button" class="mi kd" data-act="keys" aria-expanded="${keysOpen}">${I('kbd')}<span>${t('keys')}</span><span class="kh"><kbd>?</kbd></span>${I('chevr', 'ch')}</button>` +
       (keysOpen ? '<div class="keys">' + KEYS.map(([ks, l]) => `<span>${ks.map(x => `<kbd>${x}</kbd>`).join('')}</span><span>${t(l)}</span>`).join('') + '</div>' : '');
   }
@@ -907,6 +911,34 @@
       .catch(() => { chk = 'error'; })
       .finally(() => { draw(); if (!pop.hidden && menuFor === 'menu') viewMenuAt(S.update ? '.upd-b' : '[data-act="check-upd"]'); });
   }
+  /* ---------- «Что нового»: окно с заметками о версиях ----------
+     next — вышла версия (зовёт обновиться), done — только что обновились, local — перечитать позже */
+  const wn = document.createElement('div'); wn.className = 'wn'; wn.hidden = true; document.body.append(wn);
+  let wnBack = null;
+  const verNum = v => String(v || '').replace(/^v/, '').split('.').map(n => parseInt(n, 10) || 0);
+  const verNewer = (a, b) => { const x = verNum(a), y = verNum(b); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return false; };
+  const noteDate = d => { try { return new Intl.DateTimeFormat(LANG, { day: 'numeric', month: 'long' }).format(new Date(d + 'T12:00:00')); } catch { return d; } };
+  function notesWin(mode, from) {
+    closeMenu(); toastEl.hidden = true; clearTimeout(toastT);
+    wnBack = document.activeElement;
+    const head = mode === 'done' ? t('wn_updated', { v: esc(S.version) }) : t('wn_title');
+    const paint = list => {
+      const body = list == null ? `<p class="wn-e">${t('wn_loading')}</p>` : !list.length ? `<p class="wn-e">${t('wn_none')}</p>`
+        : list.map((r, i) => { const items = r.notes[LANG] || r.notes.en || Object.values(r.notes)[0] || []; return `<section><h4>${esc(r.version)}${r.date ? `<small>${esc(noteDate(r.date))}</small>` : ''}${mode === 'next' && !i ? `<span class="tag">${t('wn_new')}</span>` : ''}</h4><ul>${items.map(x => `<li>${x.title ? `<b>${esc(x.title)}.</b> ` : ''}${esc(x.text)}</li>`).join('')}</ul></section>`; }).join('');
+      wn.innerHTML = `<div class="wn-dim" data-act="wn-close"></div><div class="wn-win" role="dialog" aria-modal="true" aria-labelledby="wn-t"><header><img src="logo.svg" alt="" width="22" height="22"><b id="wn-t">${head}</b><button type="button" class="ib" data-act="wn-close" aria-label="${t('wn_close')}">${I('close')}</button></header><div class="wn-body">${body}</div>` +
+        `<footer><a href="${esc((S.repo || '') + '/releases')}" target="_blank" rel="noopener noreferrer">${t('wn_all')}${I('ext')}</a>` +
+        (mode === 'next' && S.update ? `<button type="button" class="b1" data-act="update"${updating ? ' disabled' : ''}>${updating ? t('upd_going') : t('wn_update', { v: esc(S.update.latest) })}</button>` : `<button type="button" class="b2" data-act="wn-close">${t('wn_ok')}</button>`) + '</footer></div>';
+      wn.hidden = false; wn.querySelector('footer button').focus();
+    };
+    paint(null);
+    fetch(API + 'notes', { cache: 'no-store' }).then(r => r.json()).then(r => {
+      if (wn.hidden) return;
+      const local = r.local || [], since = from ? local.filter(x => verNewer(x.version, from)) : [];
+      paint(mode === 'next' ? r.next || [] : since.length ? since : local.slice(0, mode === 'done' ? 1 : 3));
+    }, () => { if (!wn.hidden) paint([]); });
+  }
+  function closeNotes() { if (wn.hidden) return; wn.hidden = true; wn.innerHTML = ''; if (wnBack && wnBack.isConnected) wnBack.focus(); wnBack = null; }
+  wn.addEventListener('click', e => { const b = e.target.closest('[data-act]'); if (!b || b.disabled) return; if (b.dataset.act === 'update') return update(b); closeNotes(); });
   function viewMenuAt(focus) { const a = panel.querySelector('[data-act="menu"]'); if (!a) return; menu(a, viewMenu(), true); if (focus) pop.querySelector(focus)?.focus(); }
   function deviceMenu() {
     const list = Object.keys(GROUPS).map((g, i) => (i ? '<hr>' : '') + `<h3 class="dg">${I(g)}${GROUPS[g]}</h3>` + DEVICES.filter(d => d.group === g).map(d =>
@@ -947,6 +979,11 @@
   /* ---------- клавиши: и в этом окне, и когда фокус внутри макета ---------- */
   function onKey(e) {
     const t = e.target, typing = t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+    if (!wn.hidden) {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeNotes(); }
+      if (e.key === 'Tab') { const f = [...wn.querySelectorAll('a[href], button:not(:disabled)')], i = f.indexOf(document.activeElement); e.preventDefault(); f[(i + (e.shiftKey ? -1 : 1) + f.length) % f.length].focus(); }
+      return;
+    }
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !composer.contains(t)) { e.preventDefault(); return S && S.status === 'working' ? sendExtra() : send(); }
     if (e.key === 'Escape') {
       if (!pop.hidden) { e.preventDefault(); return closeMenu(); }
@@ -1036,8 +1073,9 @@
       }
       draw();
       if (carried) { carried = false; changed(); toast(t('carried'), 5000); }
-      let upd = null; try { upd = sessionStorage.getItem('frontkick-updated'); sessionStorage.removeItem('frontkick-updated'); } catch { /* пусто */ }
-      if (upd) toast(t('upd_done', { v: upd }), 5000);
+      let upd = null, updFrom = null; try { upd = sessionStorage.getItem('frontkick-updated'); updFrom = sessionStorage.getItem('frontkick-updated-from'); sessionStorage.removeItem('frontkick-updated'); sessionStorage.removeItem('frontkick-updated-from'); } catch { /* пусто */ }
+      /* после обновления: сообщение с кнопкой «Что нового» висит, пока его не закроют крестиком или не откроют заметки; потом они остаются в меню вида */
+      if (upd) toast(t('upd_done', { v: upd }), 5000, S.notes ? { label: t('upd_notes'), run: () => notesWin('done', updFrom) } : null);
     });
   }
   /* панель обновилась на диске: вкладка перезагружается, но не посреди набора текста и не раньше, чем черновик записан */
@@ -1074,8 +1112,14 @@
     const url = URL.createObjectURL(new Blob([JSON.stringify(D, null, 2)], { type: 'application/json' }));
     Object.assign(document.createElement('a'), { href: url, download: `${S.id}-round-${S.round}.json` }).click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
-  let toastT = 0;
-  function toast(text, ms) { toastEl.textContent = text; toastEl.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { toastEl.hidden = true; }, ms || 2600); }
+  /* обычное сообщение уходит само; сообщение с кнопкой (act) висит, пока не нажмут кнопку или крестик */
+  let toastT = 0, toastRun = null;
+  function toast(text, ms, act) {
+    toastRun = act ? act.run : null; toastEl.classList.toggle('act', !!act);
+    if (act) toastEl.innerHTML = `<span>${esc(text)}</span><button type="button" class="go">${esc(act.label)}</button><button type="button" class="x" aria-label="${t('wn_close')}">${I('close')}</button>`; else toastEl.textContent = text;
+    toastEl.hidden = false; clearTimeout(toastT); if (!act) toastT = setTimeout(() => { toastEl.hidden = true; }, ms || 2600);
+  }
+  toastEl.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; const run = b.classList.contains('go') ? toastRun : null; toastRun = null; toastEl.hidden = true; if (run) run(); });
 
   staticText(); layout();
   load().then(listen, () => { panel.innerHTML = `<p class="empty">${t('server_down')}</p>`; });

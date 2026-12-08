@@ -56,6 +56,8 @@ Once a day FrontKick asks GitHub whether a newer release is out. When one is, a 
 
 Update works when the folder is a git clone without local changes; otherwise FrontKick says so and prints the command to run by hand. Only releases count, not every commit. To stop checking, turn off **Check for updates** in the view menu.
 
+**What is new** opens a window in the panel with the notes of every version you skipped, in the panel's language (English and Russian). After an update a message at the bottom offers the same notes and stays until you open them or close it; later they stay in the view menu as **What is new in <version>**. The notes live in [CHANGELOG.md](CHANGELOG.md).
+
 ## Setup
 
 On the first run the agent asks you three questions:
@@ -72,7 +74,7 @@ Node 18 or newer. No dependencies.
 
 ## Privacy and security
 
-Your reviews stay on your machine. The only request FrontKick makes to the internet is the daily update check: one request to the GitHub releases API (`api.github.com/repos/makeaiwork/frontkick-skill/releases/latest`) with nothing about you or your project; turn it off with **Check for updates** in the view menu. The server binds to `127.0.0.1` only (ports 4400–4499) and rejects requests with any other `Host` header. The files of a review live in `<project>/.frontkick/<id>/`; add `.frontkick/` to `.gitignore` (the `new` command does this for you in a git repository). Your preferences are in `~/.config/frontkick/prefs.json`, the result of the last update check in `~/.config/frontkick/update.json`.
+Your reviews stay on your machine. FrontKick makes two kinds of requests to the internet. The first is the daily update check: one request to the GitHub releases API (`api.github.com/repos/makeaiwork/frontkick-skill/releases/latest`) with nothing about you or your project; turn it off with **Check for updates** in the view menu. The second happens only when a newer release is out and you open **What is new**: FrontKick reads `CHANGELOG.md` of this repository from `raw.githubusercontent.com`, again with nothing about you. The server binds to `127.0.0.1` only (ports 4400–4499) and rejects requests with any other `Host` header. The files of a review live in `<project>/.frontkick/<id>/`; add `.frontkick/` to `.gitignore` (the `new` command does this for you in a git repository). Your preferences are in `~/.config/frontkick/prefs.json`, the result of the last update check in `~/.config/frontkick/update.json`.
 
 ## Languages
 
@@ -97,6 +99,7 @@ The agent runs these commands; you normally need only `install` and `update`.
 | `frontkick.mjs stop <review.json>` | Stop the server |
 | `frontkick.mjs queue <project root> [--open] [--all]` | Project reviews waiting for the person or the agent |
 | `frontkick.mjs update [--check]` | Update the folder to the latest release (`git pull`); `--check` only asks whether one is out |
+| `frontkick.mjs notes [version] [--lang ru]` | Print "what is new" of a version from `CHANGELOG.md`: the text of the GitHub release |
 
 The mockup and the panel share one address: the panel is at `/__review/`, everything else is the mockup itself (files from `target.root` or a proxy to `target.origin`). Nothing is injected into the mockup page. Full agent instructions are in [SKILL.md](SKILL.md).
 

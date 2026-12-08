@@ -18,6 +18,8 @@
    frontkick.mjs setup --remove [--scope global|project] [--root <project root>]   take the rule out again
    frontkick.mjs update [--check]                                           update this folder to the latest release (git pull);
                                                                             --check only asks GitHub whether a newer release is out
+   frontkick.mjs notes [version] [--lang ru]                                print "what is new" of a version from CHANGELOG.md (the latest
+                                                                            when no version is given): the text of the GitHub release
 
    review.json may set "lang" ("ru", "en", ...): the panel speaks it, English when there is no dictionary for it.
    Mockup and panel share one address: the panel is /__review/, everything else is the mockup itself
@@ -28,7 +30,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 
-const VERSION = '0.2.2';
+const VERSION = '0.2.1';
 const REPO = 'https://github.com/makeaiwork/frontkick-skill';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
@@ -39,7 +41,7 @@ const [cmd, reviewArg, ...rest] = process.argv.slice(2);
 const flag = name => rest.includes('--' + name);
 const opt = (name, def) => { const i = rest.indexOf('--' + name); return i >= 0 ? rest[i + 1] : def; };
 
-if (!cmd || cmd === 'help' || (!reviewArg && !['install', 'setup', 'update'].includes(cmd))) { console.log(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('*/')[0].split('\n').slice(1).join('\n').replace('/* ', '')); process.exit(cmd ? 0 : 2); }
+if (!cmd || cmd === 'help' || (!reviewArg && !['install', 'setup', 'update', 'notes'].includes(cmd))) { console.log(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('*/')[0].split('\n').slice(1).join('\n').replace('/* ', '')); process.exit(cmd ? 0 : 2); }
 const REVIEW = path.resolve(reviewArg || '.');
 const DIR = cmd === 'queue' || cmd === 'new' ? REVIEW : path.dirname(REVIEW);
 const F = { state: path.join(DIR, 'state.json'), draft: path.join(DIR, 'draft.json'), server: path.join(DIR, 'server.json') };
@@ -101,7 +103,9 @@ async function checkUpdate(force) {
       else if (res.status === 403 || res.status === 429) r = await latestTag(res);   /* лимит API без токена: 60 запросов в час с адреса */
       else throw new Error('GitHub answered ' + res.status);
       fs.mkdirSync(path.dirname(UPDATE_CACHE), { recursive: true });
-      writeJson(UPDATE_CACHE, { checkedAt: new Date().toISOString(), latest: String(r.tag_name || '').replace(/^v/, '') || null, url: r.html_url || null });
+      const latest = String(r.tag_name || '').replace(/^v/, '') || null;
+      /* заметки о версии, уже скачанные для «Что нового», переживают следующую проверку */
+      writeJson(UPDATE_CACHE, { checkedAt: new Date().toISOString(), latest, url: r.html_url || null, ...(c && latest && c.notesFor === latest ? { notesFor: c.notesFor, notes: c.notes } : {}) });
     } catch (error) { if (force) throw error; }
   }
   return force ? cachedUpdate() : knownUpdate();
@@ -122,6 +126,37 @@ function pullUpdate() {
 }
 const writeJson = (file, data) => { const tmp = file + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(data, null, 2)); fs.renameSync(tmp, file); };
 const die = (text, code = 1) => { console.error(text); process.exit(code); };
+
+/* ---------- «Что нового»: CHANGELOG.md, один файл на оба языка ----------
+   Формат строгий: «## <версия> — <ГГГГ-ММ-ДД>», под ним «### en» и «### ru», в каждом строки «- **Заголовок.** Текст».
+   Свои заметки (эта версия и старше) лежат на диске и не требуют сети; заметки о вышедшей версии
+   берутся из того же файла в репозитории (raw.githubusercontent.com, без лимита API) и кладутся в кэш. */
+const CHANGELOG = path.join(HERE, 'CHANGELOG.md');
+const RAW_CHANGELOG = 'https://raw.githubusercontent.com/makeaiwork/frontkick-skill/main/CHANGELOG.md';
+function parseNotes(text) {
+  const list = []; let rel = null, items = null, m;
+  for (const line of String(text || '').split(/\r?\n/)) {
+    if ((m = line.match(/^##\s+v?(\d+\.\d+\.\d+)(?:\s+[—–-]\s+(\d{4}-\d{2}-\d{2}))?\s*$/))) { rel = { version: m[1], date: m[2] || '', notes: {} }; list.push(rel); items = null; }
+    else if (/^#{1,2}\s/.test(line)) { rel = null; items = null; }
+    else if (rel && (m = line.match(/^###\s+([a-z]{2})\s*$/i))) items = rel.notes[m[1].toLowerCase()] = [];
+    else if (items && (m = line.match(/^[-*]\s+(?:\*\*(.+?)\*\*\s*)?(.*)$/))) items.push({ title: (m[1] || '').replace(/[.:]\s*$/, ''), text: m[2].trim() });
+    else if (items && items.length && /^\s+\S/.test(line)) items[items.length - 1].text += ' ' + line.trim();
+  }
+  return list.filter(r => Object.values(r.notes).some(x => x.length));
+}
+const localNotes = () => { try { return parseNotes(fs.readFileSync(CHANGELOG, 'utf8')).filter(r => !newer(r.version, VERSION)); } catch { return []; } };
+/* заметки о версиях новее этой и не новее вышедшей; сбой сети — пустой список, панель тогда отправит на GitHub */
+async function remoteNotes(latest) {
+  const c = readJson(UPDATE_CACHE, null) || {};
+  if (c.notesFor === latest && Array.isArray(c.notes) && c.notes.length) return c.notes;
+  try {
+    const res = await fetch(RAW_CHANGELOG, { headers: { 'user-agent': 'frontkick' }, signal: AbortSignal.timeout(5000) });
+    if (!res.ok) return [];
+    const notes = parseNotes(await res.text()).filter(r => newer(r.version, VERSION) && !newer(r.version, latest));
+    if (notes.length) writeJson(UPDATE_CACHE, { ...(readJson(UPDATE_CACHE, null) || {}), notesFor: latest, notes });
+    return notes;
+  } catch { return []; }
+}
 
 /* ---------- установка и настройка: когда агенту открывать FrontKick ---------- */
 const HOME = os.homedir(), SKILL_MD = path.join(HERE, 'SKILL.md');
@@ -236,6 +271,17 @@ if (cmd === 'setup') {
   console.log('Other agents: paste this rule into their instructions file.\n' + block);
   process.exit(0);
 }
+if (cmd === 'notes') {
+  /* текст выпуска для GitHub: gh release create v<версия> --notes "$(node frontkick.mjs notes <версия>)" */
+  const args = process.argv.slice(3), at = args.indexOf('--lang'), lang = at >= 0 ? args[at + 1] : 'en';
+  const want = String(args.find((a, i) => /^v?\d/.test(a) && (at < 0 || i !== at + 1)) || '').replace(/^v/, '');
+  let all = []; try { all = parseNotes(fs.readFileSync(CHANGELOG, 'utf8')); } catch { /* файла нет */ }
+  const rel = want ? all.find(r => r.version === want) : all[0];
+  if (!rel) die(want ? `CHANGELOG.md has no notes for ${want}: add a "## ${want} — <date>" section with "### en" and "### ru".` : 'CHANGELOG.md has no notes: ' + CHANGELOG);
+  if (!rel.notes[lang]) die(`CHANGELOG.md has no "${lang}" notes for ${rel.version}.`);
+  console.log(rel.notes[lang].map(x => '- ' + (x.title ? `**${x.title}.** ` : '') + x.text).join('\n'));
+  process.exit(0);
+}
 if (cmd === 'update') {
   let u;
   try { u = await checkUpdate(true); } catch (error) { if (process.argv.includes('--check')) die('UPDATE_CHECK_FAILED  ' + error.message); }
@@ -271,9 +317,11 @@ async function alive() {
 
 const SELF = fileURLToPath(import.meta.url);
 /* подсказки агенту: заголовки, которые не поместятся в одну строку панели; ревью при этом открывается */
-const TITLE_MAX = 36, OPTION_MAX = 30;
+const TITLE_MAX = 36, OPTION_MAX = 30, REVIEW_MAX = 30;
 function lint(brief) {
   const out = [];
+  /* заголовок ревью стоит в шапке панели рядом с кнопками: одна строка — до 30 знаков, дальше перенос на вторую */
+  if ((brief.title || '').length > REVIEW_MAX) out.push(`review title is ${brief.title.length} chars, one line of the panel header fits up to ${REVIEW_MAX}; name the screen or the task in a few words, the rest goes to summary`);
   for (const q of brief.questions || []) {
     if ((q.title || '').length > TITLE_MAX) out.push(`question ${q.id}: title is ${q.title.length} chars, one line fits up to ${TITLE_MAX}; move the detail to text`);
     for (const o of q.options || []) if ((o.title || '').length > OPTION_MAX) out.push(`question ${q.id}: option "${o.title.slice(0, 24)}…" is ${o.title.length} chars, one line fits up to ${OPTION_MAX}; move the detail to note`);
@@ -411,7 +459,9 @@ function serve() {
   const save = () => { writeJson(F.state, state); push(); };
   /* версия панели: вкладка, открытая со старой версией, перезагружается сама */
   const build = () => Math.max(...fs.readdirSync(APP).map(name => fs.statSync(path.join(APP, name)).mtimeMs));
-  const view = () => ({ prefs: prefs(), version: VERSION, repo: REPO, update: knownUpdate(), build: build(), id: review.id || path.basename(DIR), title: review.title || '', agent: review.agent || '', lang: review.lang || '', entry: target.entry || '', devices: review.devices || null,
+  /* свои заметки читаются один раз: после обновления сервер перезапускается */
+  const ownNotes = localNotes();
+  const view = () => ({ prefs: prefs(), version: VERSION, repo: REPO, update: knownUpdate(), notes: ownNotes.length > 0, build: build(), id: review.id || path.basename(DIR), title: review.title || '', agent: review.agent || '', lang: review.lang || '', entry: target.entry || '', devices: review.devices || null,
     round: state.round, rev: current().rev || 0, status: state.status, delivered: current().delivered, brief: current().brief, sent: current().feedback, progress: state.progress,
     previous: state.rounds.length > 1 ? state.rounds[state.rounds.length - 2].feedback : null, draft: readJson(F.draft, null) });
 
@@ -438,6 +488,8 @@ function serve() {
     if (req.method !== 'GET' && from && new URL(from).host !== req.headers.host) return json(res, 403, { error: say('foreign') });
     if (route === 'ping') return json(res, 200, { ok: true });
     if (route === 'state') return json(res, 200, view());
+    /* «Что нового»: свои заметки с диска и, если вышла версия, заметки о ней */
+    if (route === 'notes') { const u = cachedUpdate(); return json(res, 200, { version: VERSION, local: ownNotes, next: u ? await remoteNotes(u.latest) : [] }); }
     if (route === 'prefs' && req.method === 'POST') {
       const was = prefs().updates, p = savePrefs(await body(req));
       /* проверку обновлений включили: спросить GitHub сразу, ответ придёт событием */

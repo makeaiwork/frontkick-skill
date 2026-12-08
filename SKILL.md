@@ -83,7 +83,7 @@ Errors print a message and exit with code 1; a wrong command or missing argument
 
 ```json
 {
-  "title": "Inbox: links to the email and the deal",
+  "title": "Inbox: links to the email",
   "agent": "Claude",
   "lang": "en",
   "target": { "root": "../../design-prototype/redesign", "entry": "inbox.html?sc=review" },
@@ -106,6 +106,7 @@ Errors print a message and exit with code 1; a wrong command or missing argument
 ```
 
 - `target.root`: the mockup folder, a path from the review folder (the project root is `../..` from there). Instead of it, `target.origin` for a running app: `"origin": "http://127.0.0.1:3000"`. `target.entry`: the page that opens first.
+- `title`: the name of the review in the panel header, next to its buttons. **Up to 30 characters**: name the screen or the task in a few words (`Inbox: links to the email`), without the product name and without retelling the question; the rest goes to `summary`. A longer title wraps to a second line, and `open` prints a `WARN` line for it.
 - `lang`: the language code of the user (see "Language").
 - `view`: a page address relative to `root` or `origin`, with parameters and an anchor. Options of one screen differ by address: a parameter, an anchor or a separate file. The panel injects nothing into the page, so the mockup itself must draw the option.
 - `areas`: CSS selectors of the places in question; the panel outlines them with a blue frame with the question number. A list item is a string, or `{ "sel": ["#exact", ".fallback"] }` (the first one found), or `{ "sel": ".row", "all": true }` (one common frame around everything found).
@@ -163,6 +164,8 @@ If there is no person in the session (an autonomous task-queue run, a pipeline s
 ## Updates
 
 `open` prints `UPDATE=<version>` when a newer FrontKick release is out (checked once a day; the person can turn the check off). Tell the person once, in one line, that the panel's view menu has an Update button. Do not update on your own. When the person asks to update, run `node FK update`: `UPDATED=<old>→<new>` means done (review servers already running switch to the new version after `stop` and `open` (answers and draft are kept) or the panel's Update button), `UPDATE_FAILED=dirty|not_git|failed` comes with the reason and the command to run by hand: pass them on. `node FK update --check` only checks.
+
+The person reads what is new in the panel: the view menu opens a window with the notes of each version, taken from `CHANGELOG.md` in the folder of this file. When they ask you what changed, read that file (`node FK notes [version] [--lang ru]` prints one version).
 
 ## Limits
 
