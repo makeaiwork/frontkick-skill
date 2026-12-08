@@ -25,6 +25,8 @@ While the agent works, its steps appear above the field and a thin ring runs aro
 
 ![The agent at work: its steps above the field, a follow-up already sent, and the next one being typed](assets/screenshots/working.png)
 
+The screen menu (the arrow next to the desktop, tablet and phone icons) picks the device. For a computer it also draws what really takes the screen: the macOS menu bar, the Chrome window with its bookmarks bar, and the Dock. Each one takes height from the page, and the menu shows how much is left, so you see the mockup cut off where your users will. The browser and system are drawn in the panel's language.
+
 The view menu (the FrontKick logo) puts the panel on the left or right, beside the mockup or over it, switches the panel theme, hides the pros and cons of options if you find them too long, and lists the keyboard shortcuts (press `?`). When you hide pros and cons, the agent stops writing them.
 
 ## Install

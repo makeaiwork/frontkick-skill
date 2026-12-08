@@ -4,13 +4,14 @@
   'use strict';
   const $ = id => document.getElementById(id);
   const stage = $('stage'), deviceEl = $('device'), frame = $('frame'), capture = $('capture'), marks = $('marks'), pinsEl = $('pins');
+  const osTop = $('osTop'), osDock = $('osDock');
   const panel = $('panel'), rail = $('rail'), composer = $('composer'), pop = $('pop'), toastEl = $('toast');
   const root = document.documentElement, API = '/__review/api/';
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   /* язык панели: lang из review.json, без него язык браузера; словаря нет — английский */
   const DICT = window.FK_I18N || {};
   const pickLang = code => /^ru(?:[-_]|$)/i.test(String(code || '')) ? 'ru' : 'en';
-  let LANG = pickLang(navigator.language);
+  let LANG = pickLang(navigator.language), LOCALE = navigator.language;
   const t = (key, vars) => {
     const s = (DICT[LANG] || {})[key] ?? (DICT.en || {})[key] ?? key;
     return vars ? String(s).replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m)) : s;
@@ -61,6 +62,12 @@
     moon: '<path d="M19.5 14.5A7.5 7.5 0 0 1 9.5 4.5a7.5 7.5 0 1 0 10 10z"/>',
     kbd: '<rect x="3" y="6" width="18" height="12" rx="2.5"/><path d="M7 10h.01M10.5 10h.01M14 10h.01M17 10h.01M8 14h8"/>',
     chevr: '<path d="m9.5 6.5 5.5 5.5-5.5 5.5"/>',
+    menubar: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 8h18"/>',
+    browser: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 10h18M6.5 7h4"/>',
+    bookmark: '<path d="M7 4h10v16l-5-3.5L7 20z"/>',
+    dock: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><rect x="7" y="14.5" width="10" height="3" rx="1.2"/>',
+    reload: '<path d="M19 12a7 7 0 1 1-2-4.9M19 4.5V8h-3.5"/>',
+    lock: '<rect x="6" y="10.5" width="12" height="9" rx="2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/>',
     round: '<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4h-4"/>',
     grip: '<path d="M7.5 10h.01M12 10h.01M16.5 10h.01M7.5 14h.01M12 14h.01M16.5 14h.01" stroke-width="2.6"/>',
     q: '<rect x="4" y="4" width="16" height="16" rx="4.5"/><text x="12" y="16.2" text-anchor="middle" fill="currentColor" stroke="none" font-size="11.5" font-weight="700" font-family="system-ui, sans-serif">?</text>'
@@ -68,8 +75,8 @@
   const I = (name, cls) => `<svg class="i${cls ? ' ' + cls : ''}" viewBox="0 0 24 24" aria-hidden="true">${IC[name] || ''}</svg>`;
   const DEVICES = [
     { id: 'fit', group: 'desktop', get name() { return t('dev_fit'); } },
-    { id: 'mba13', group: 'desktop', name: 'MacBook Air 13″', w: 1470, h: 956 },
-    { id: 'mbp14', group: 'desktop', name: 'MacBook Pro 14″', w: 1512, h: 982 },
+    { id: 'mba13', group: 'desktop', name: 'MacBook Air 13″', w: 1470, h: 956, notch: true },
+    { id: 'mbp14', group: 'desktop', name: 'MacBook Pro 14″', w: 1512, h: 982, notch: true },
     { id: 'hd', group: 'desktop', get name() { return t('dev_hd'); }, w: 1440, h: 900 },
     { id: 'fhd', group: 'desktop', get name() { return t('dev_fhd'); }, w: 1920, h: 1080 },
     { id: 'ipad', group: 'tablet', name: 'iPad Air 11″', w: 820, h: 1180 },
@@ -78,6 +85,18 @@
     { id: 'iphone-pro', group: 'phone', name: 'iPhone 16 Pro', w: 402, h: 874 },
     { id: 'galaxy', group: 'phone', name: 'Galaxy S24', w: 360, h: 780 }
   ];
+  /* что ещё занимает экран компьютера: строка меню macOS, окно Chrome, панель закладок, Dock; высоты в точках экрана,
+     как у macOS 15 и Chrome с настройками по умолчанию. Странице макета остаётся то, что между ними */
+  const OS = { menu: 24, menuNotch: 37, tabs: 41, bar: 46, marks: 28, dock: 70 };
+  const ENV = [['menu', 'menubar', 'env_menu'], ['chrome', 'browser', 'env_chrome'], ['marks', 'bookmark', 'env_marks'], ['dock', 'dock', 'env_dock']];
+  const env = () => Object.assign({ menu: true, chrome: true, marks: true, dock: true }, UI.env);
+  const framed = (d = device()) => d.group === 'desktop' && !!d.w;
+  function osBars(d = device()) {
+    if (!framed(d)) return { top: 0, bottom: 0 };
+    const e = env();
+    return { top: (e.menu ? (d.notch ? OS.menuNotch : OS.menu) : 0) + (e.chrome ? OS.tabs + OS.bar + (e.marks ? OS.marks : 0) : 0), bottom: e.dock ? OS.dock : 0 };
+  }
+  const envH = (k, d = device()) => k === 'menu' ? (d.notch ? OS.menuNotch : OS.menu) : k === 'chrome' ? OS.tabs + OS.bar : OS[k];
   const GROUPS = { get desktop() { return t('group_desktop'); }, get tablet() { return t('group_tablet'); }, get phone() { return t('group_phone'); } };
   const TOOLS = [['look', 'tool_look', 'V'], ['pin', 'tool_pin', 'C'], ['area', 'tool_area', 'A'], ['text', 'tool_text', 'T']];
 
@@ -140,7 +159,8 @@
     if (!d.w) {
       scale = 1; deviceEl.className = 'device';
       Object.assign(deviceEl.style, { width: box.width + 'px', height: box.height + 'px', translate: '' });
-      Object.assign(frame.style, { width: box.width + 'px', height: box.height + 'px', transform: '' });
+      Object.assign(frame.style, { width: box.width + 'px', height: box.height + 'px', top: '', transform: '' });
+      Object.assign(capture.style, { top: '', bottom: '' });
     } else {
       /* панель «поверх»: телефон и планшет встают в свободную часть холста, чтобы панель их не закрывала */
       const over = UI.mode === 'float' && UI.open ? panel.getBoundingClientRect().width + 20 : 0, pad = 28;
@@ -149,8 +169,11 @@
       if (over && !free) scale = Math.min(1, (box.width - pad * 2) / d.w, (box.height - pad * 2) / d.h);
       deviceEl.className = 'device sized' + (d.group === 'phone' ? ' phone' : '');
       Object.assign(deviceEl.style, { width: d.w * scale + 'px', height: d.h * scale + 'px', translate: free ? `${(UI.side === 'right' ? -over : over) / 2}px 0` : '' });
-      Object.assign(frame.style, { width: d.w + 'px', height: d.h + 'px', transform: scale === 1 ? '' : `scale(${scale})` });
+      const bars = osBars(d);
+      Object.assign(frame.style, { width: d.w + 'px', height: d.h - bars.top - bars.bottom + 'px', top: bars.top * scale + 'px', transform: scale === 1 ? '' : `scale(${scale})` });
+      Object.assign(capture.style, { top: bars.top * scale + 'px', bottom: bars.bottom * scale + 'px' });
     }
+    drawOs();
     const size = panel.querySelector('.size');
     if (size) size.dataset.tip = t('size_tip', { screen: `${device().w ? device().name + ', ' : ''}${sizeLabel()}${scale < 1 ? t('size_shown', { pct: Math.round(scale * 100) }) : ''}` });
     dirty = true;
@@ -196,7 +219,33 @@
     UI.railY = (railY(h) + (k === 'ArrowUp' ? -1 : 1) * innerHeight * 0.05) / innerHeight;
     UI.railY = railY(h) / innerHeight; dropRail(UI.side);
   });
-  function sizeLabel() { const d = device(), b = stage.getBoundingClientRect(); return `${d.w || Math.round(b.width)} × ${d.h || Math.round(b.height)}`; }
+  /* размер страницы макета: у компьютера с рамкой — то, что осталось странице */
+  function sizeLabel() { const d = device(), b = stage.getBoundingClientRect(), o = osBars(d); return `${d.w || Math.round(b.width)} × ${d.h ? d.h - o.top - o.bottom : Math.round(b.height)}`; }
+
+  /* нарисованные строка меню macOS, окно Chrome и Dock вокруг страницы; подписи на языке панели, дата — по правилам языка */
+  let osKey = '';
+  function drawOs() {
+    const d = device(), bars = osBars(d), e = env();
+    osTop.hidden = !bars.top; osDock.hidden = !bars.bottom;
+    if (!bars.top && !bars.bottom) { osKey = ''; return; }
+    let title = '', url = '';
+    try { title = fdoc().title; const l = fwin().location; url = l.host + l.pathname + l.search; } catch { /* страница ещё грузится */ }
+    title = title || (S && S.title) || t('mockup');
+    let clock; try { clock = new Intl.DateTimeFormat(LOCALE, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date()); } catch { clock = hhmm(); }
+    const key = [d.id, JSON.stringify(e), LANG, title, url, clock].join('|');
+    if (key !== osKey) {
+      osKey = key;
+      osTop.className = 'os-top' + (d.notch ? ' notch' : '');
+      osTop.innerHTML = (e.menu ? `<div class="os-mb"><b>Chrome</b>${t('os_menus').split('|').slice(0, 6).map(m => `<span>${esc(m)}</span>`).join('')}${d.notch ? '<i class="os-notch"></i>' : ''}<span class="os-clock">${esc(clock)}</span></div>` : '') +
+        (e.chrome ? `<div class="os-tabs"><span class="os-lights"><i></i><i></i><i></i></span><span class="os-tab"><i class="os-fav"></i><span>${esc(title)}</span><b>×</b></span><span class="os-plus">+</span></div>` +
+          `<div class="os-bar"><span class="os-nav">${I('chevr', 'flip')}${I('chevr')}${I('reload')}</span><span class="os-omni">${I('lock')}<span>${esc(url)}</span></span><i class="os-prof"></i></div>` +
+          (e.marks ? `<div class="os-bmk">${t('os_marks').split('|').map(m => `<span>${esc(m)}</span>`).join('')}</div>` : '') : '');
+      osDock.innerHTML = '<div class="os-dk"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><b></b><i></i></div>';
+    }
+    Object.assign(osTop.style, { width: d.w + 'px', height: bars.top + 'px', transform: `scale(${scale})` });
+    Object.assign(osDock.style, { width: d.w + 'px', height: bars.bottom + 'px', top: (d.h - bars.bottom) * scale + 'px', transform: `scale(${scale})` });
+  }
+  setInterval(drawOs, 20000);
   function deviceText() { const d = device(); return (d.w ? d.name : t('dev_window')) + ' ' + sizeLabel().replace(/ /g, ''); }
   new ResizeObserver(layout).observe(stage);
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', layout);
@@ -223,7 +272,7 @@
       fwin().addEventListener('scroll', () => { dirty = true; }, true);
       fwin().addEventListener('hashchange', () => { dirty = true; draw(); });
     } catch { toast(t('frame_foreign')); }
-    reapplyText(); dirty = true;
+    reapplyText(); dirty = true; drawOs();
     if (scrollAfterLoad) { scrollAfterLoad = false; setTimeout(scrollToCur, 60); }
     draw();
   });
@@ -767,6 +816,12 @@
     if (k === 'send') return send();
     if (k === 'extra') return sendExtra();
     if (k === 'set-verdict') { D.verdict = b.dataset.v; changed(); closeMenu(); return draw(); }
+    if (k === 'env') {
+      const key = b.dataset.k, e = env(); if (key === 'marks' && !e.chrome) return;
+      UI.env = Object.assign(e, { [key]: !e[key] }); keepUI(); layout(); dirty = true;
+      menu(panel.querySelector('[data-act="devices"]'), deviceMenu(), true);
+      return pop.querySelector(`[data-act="env"][data-k="${key}"]`)?.focus();
+    }
     if (k === 'set-device') { UI.device = id; UI.last[device().group] = id; keepUI(); closeMenu(); draw(); return toast(t('screen_toast', { screen: deviceText() })); }
     if (k === 'set') { UI[b.dataset.k] = b.dataset.v; keepUI(); draw(); menu(panel.querySelector('[data-act="menu"]'), viewMenu(), true); return pop.querySelector(`[data-k="${b.dataset.k}"][data-v="${b.dataset.v}"]`)?.focus(); }
     if (k === 'keys') { keysOpen = !keysOpen; return viewMenuAt('[data-act="keys"]'); }
@@ -817,8 +872,15 @@
   }
   function viewMenuAt(focus) { const a = panel.querySelector('[data-act="menu"]'); if (!a) return; menu(a, viewMenu(), true); if (focus) pop.querySelector(focus)?.focus(); }
   function deviceMenu() {
-    return Object.keys(GROUPS).map(g => `<h3>${GROUPS[g]}</h3>` + DEVICES.filter(d => d.group === g).map(d =>
-      `<button type="button" class="mi" role="menuitemradio" aria-checked="${d.id === UI.device}" data-act="set-device" data-id="${d.id}">${esc(d.name)}<small>${d.w ? d.w + ' × ' + d.h : ''}</small>${I('check', 'check')}</button>`).join('')).join('');
+    const list = Object.keys(GROUPS).map((g, i) => (i ? '<hr>' : '') + `<h3 class="dg">${I(g)}${GROUPS[g]}</h3>` + DEVICES.filter(d => d.group === g).map(d =>
+      `<button type="button" class="mi dv-i" role="menuitemradio" aria-checked="${d.id === UI.device}" data-act="set-device" data-id="${d.id}"><span class="lb">${esc(d.name)}</span><small>${d.w ? d.w + ' × ' + d.h : ''}</small>${I('check', 'check')}</button>`).join('')).join('');
+    if (!framed()) return list;
+    /* у компьютера: что ещё на экране; меню не закрывается, макет ужимается сразу */
+    const e = env(), d = device(), o = osBars(d);
+    return list + `<hr><h3>${t('env_title')}</h3>` + ENV.map(([k, ic, label]) => {
+      const off = k === 'marks' && !e.chrome;
+      return `<button type="button" class="mi tg env" role="menuitemcheckbox" aria-checked="${e[k] && !off}" data-act="env" data-k="${k}"${off ? ' aria-disabled="true"' : ''}>${I(ic)}<span class="lb">${t(label)}</span><small>${envH(k, d)}</small><span class="track"><span class="knob"></span></span></button>`;
+    }).join('') + `<p class="env-left">${t('env_left', { size: `<b>${d.w} × ${d.h - o.top - o.bottom}</b>`, h: d.h })}</p>`;
   }
   function menu(anchor, html, stay) {
     if (!stay && menuFor === anchor.dataset.act && !pop.hidden) return closeMenu();
@@ -910,7 +972,7 @@
     return fetch(API + 'state').then(r => r.json()).then(state => {
       const fresh = !S || S.round !== state.round;
       S = state;
-      const lang = pickLang(state.lang || navigator.language);
+      const lang = pickLang(state.lang || navigator.language); LOCALE = state.lang || navigator.language;
       if (lang !== LANG) { LANG = lang; staticText(); }
       if (fresh) X = Object.assign({ answers: {}, notes: [], text: '' }, state.status === 'working' ? read(extraKey()) : null);
       if (!live()) { D = Object.assign(blank(), state.sent || {}); if (state.status === 'working') { const sentIds = new Set(D.notes.map(n => n.id)); D.notes = [...D.notes, ...X.notes.filter(n => !sentIds.has(n.id))]; } }
