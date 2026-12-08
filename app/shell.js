@@ -62,6 +62,7 @@
     moon: '<path d="M19.5 14.5A7.5 7.5 0 0 1 9.5 4.5a7.5 7.5 0 1 0 10 10z"/>',
     kbd: '<rect x="3" y="6" width="18" height="12" rx="2.5"/><path d="M7 10h.01M10.5 10h.01M14 10h.01M17 10h.01M8 14h8"/>',
     chevr: '<path d="m9.5 6.5 5.5 5.5-5.5 5.5"/>',
+    expand: '<rect x="4" y="3.5" width="16" height="7.5" rx="2"/><rect x="4" y="13" width="16" height="7.5" rx="2"/><path d="M7.5 7.2h5M7.5 16.7h5"/>',
     menubar: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 8h18"/>',
     browser: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 10h18M6.5 7h4"/>',
     bookmark: '<path d="M7 4h10v16l-5-3.5L7 20z"/>',
@@ -637,10 +638,10 @@
     return `<div class="tools one" role="group" aria-label="${t('frames')}"><span class="thumb"></span><button type="button" data-act="frames" aria-pressed="${!!UI.frames}" aria-label="${t('frames_agent')}" data-tip="${t('frames_agent')}" data-key="F">${I('frames')}</button></div>`;
   }
   function qHtml(q, i) {
-    const on = cur && cur.kind === 'q' && cur.id === q.id, a = ansOf(q), edit = live() || canAdd(q), done = a.choice != null, own = !done && !!(a.comment || '').trim(), rec = recOf(q), here = loc();
-    let h = `<article class="it${on ? ' cur' : answered(q) ? ' ok' : edit ? ' todo' : ''}" data-act="go" data-kind="q" data-id="${esc(q.id)}"><span class="mk q">${i + 1}</span><div><h3 class="it-t">${esc(q.title)}</h3>` +
-      (!on && done ? `<p class="it-s">${esc(q.options[a.choice].title)}</p>` : !on && own ? `<p class="it-s">${esc(a.comment.trim())}</p>` : '') + `</div><span class="st${done ? ' ok' : own ? ' own' : ''}">${done || own ? I('check') : ''}</span>`;
-    if (on) {
+    const on = cur && cur.kind === 'q' && cur.id === q.id, open = on || expand(), a = ansOf(q), edit = live() || canAdd(q), done = a.choice != null, own = !done && !!(a.comment || '').trim(), rec = recOf(q), here = loc();
+    let h = `<article class="it${on ? ' cur' : answered(q) ? ' ok' : edit ? ' todo' : ''}${open && !on ? ' open' : ''}" data-act="go" data-kind="q" data-id="${esc(q.id)}"><span class="mk q">${i + 1}</span><div><h3 class="it-t">${esc(q.title)}</h3>` +
+      (!open && done ? `<p class="it-s">${esc(q.options[a.choice].title)}</p>` : !open && own ? `<p class="it-s">${esc(a.comment.trim())}</p>` : '') + `</div><span class="st${done ? ' ok' : own ? ' own' : ''}">${done || own ? I('check') : ''}</span>`;
+    if (open) {
       h += '<div class="body">' + (q.text ? `<p class="qq">${esc(q.text)}</p>` : '') + '<div class="ops">' + q.options.map((o, k) => {
         const picked = a.choice === k, seen = o.view && norm(o.view) === here;
         /* вариант во всю ширину карточки; кружок выбора слева, в нём цифра клавиши, после выбора — галочка; текст выстроен справа от него */
@@ -720,7 +721,7 @@
     const shownChanges = b.changes.length > 4 && !allChanges && !(cur && cur.kind === 'c' && cur.id >= 3) ? 3 : b.changes.length;
     let h = '<header class="ph"><div class="row"><h1 class="title">' + esc(title()) + '</h1>' +
       (S.round > 1 ? `<span class="round" aria-label="${t('round_n', { n: S.round })}">${I('round')}${S.round}</span>` : '') + '<span class="grow"></span>' +
-      `<button type="button" class="ib" data-act="menu" aria-haspopup="menu" aria-expanded="false" aria-label="${t('panel_view')}" data-tip="${t('panel_view')}">${I('layout')}</button>` +
+      `<button type="button" class="ib${S.update ? ' upd' : ''}" data-act="menu" aria-haspopup="menu" aria-expanded="false" aria-label="${S.update ? t('panel_view_upd', { v: esc(S.update.latest) }) : t('panel_view')}" data-tip="${S.update ? t('upd_new', { v: esc(S.update.latest) }) : t('panel_view')}">${I('layout')}</button>` +
       `<button type="button" class="ib" data-act="fold" aria-label="${t('fold_panel')}" data-tip="${t('fold')}" data-key="\\">${I(UI.side === 'right' ? 'foldr' : 'foldl')}</button></div>` +
       `<div class="row">${toolsHtml()}${framesHtml()}<span class="grow"></span>${deviceHtml()}</div></header><div class="list">`;
     /* блок «что сделано» по умолчанию свёрнут: видна первая строка пояснения агента; раскрытость помнится на этот круг */
@@ -796,6 +797,7 @@
     if (k === 'go') {
       if (e.target.closest('textarea, button:not(.step), .op') && b.classList.contains('it')) return;
       if (b.classList.contains('it') && b.classList.contains('cur')) { if (e.target.closest('.body')) return; return collapse(); }
+      if (b.classList.contains('open') && e.target.closest('.body')) return;
       return go(b.dataset.kind, b.dataset.kind === 'c' || b.dataset.kind === 'r' ? +id : id); }
     if (k === 'opt') { const q = Q().find(x => x.id === b.dataset.q); return answer(q, +b.dataset.i); }
     if (k === 'peek') { const q = Q().find(x => x.id === b.dataset.q); preview = q.options[+b.dataset.i].view; show(preview); dirty = true; return draw(); }
@@ -825,13 +827,14 @@
     if (k === 'set-device') { UI.device = id; UI.last[device().group] = id; keepUI(); closeMenu(); draw(); return toast(t('screen_toast', { screen: deviceText() })); }
     if (k === 'set') { UI[b.dataset.k] = b.dataset.v; keepUI(); draw(); menu(panel.querySelector('[data-act="menu"]'), viewMenu(), true); return pop.querySelector(`[data-k="${b.dataset.k}"][data-v="${b.dataset.v}"]`)?.focus(); }
     if (k === 'keys') { keysOpen = !keysOpen; return viewMenuAt('[data-act="keys"]'); }
-    if (k === 'pros') {
-      const on = b.dataset.v === 'true'; if (pros() === on) return;
-      showPros(on); pop.querySelector('[data-act="pros"]')?.focus();
-      return fetch(API + 'prefs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ pros: on }) })
-        .then(r => { if (!r.ok) throw 0; return r.json(); }).then(v => { if (v && v.prefs) S.prefs = v.prefs; })
-        .catch(() => { showPros(!on); toast(t('pros_fail')); });
+    if (k === 'pref') {
+      const key = b.dataset.k, on = b.dataset.v === 'true'; if (pref(key) === on) return;
+      setPref(key, on); pop.querySelector(`[data-act="pref"][data-k="${key}"]`)?.focus();
+      return fetch(API + 'prefs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ [key]: on }) })
+        .then(r => { if (!r.ok) throw 0; return r.json(); }).then(v => { if (v) { S.prefs = v.prefs; S.update = v.update; draw(); if (!pop.hidden && menuFor === 'menu') viewMenuAt(`[data-act="pref"][data-k="${key}"]`); } })
+        .catch(() => { setPref(key, !on); toast(t('pros_fail')); });
     }
+    if (k === 'update') return update(b);
     if (k === 'copy') { closeMenu(); return copy(); }
     if (k === 'download') { closeMenu(); return download(); }
   }
@@ -852,9 +855,25 @@
   /* ---------- меню ---------- */
   let menuFor = null;
   /* плюсы и минусы у вариантов: настройка человека на все ревью, хранит сервер, агент её видит (PROS=off) */
-  const pros = () => !S || !S.prefs || S.prefs.pros !== false;
+  /* все вопросы сразу раскрыты с вариантами: тоже настройка человека на все ревью */
+  const PREF_DEF = { pros: true, expand: false, updates: true };
+  const pref = k => (S && S.prefs && typeof S.prefs[k] === 'boolean' ? S.prefs[k] : PREF_DEF[k]);
+  const pros = () => pref('pros'), expand = () => pref('expand');
   // меняет настройку и перерисовывает панель и открытое меню вида, чтобы выбор в меню совпадал с панелью
-  function showPros(on) { S.prefs = Object.assign({}, S.prefs, { pros: on }); draw(); if (!pop.hidden && menuFor === 'menu') viewMenuAt(); }
+  function setPref(k, on) { S.prefs = Object.assign({}, S.prefs, { [k]: on }); if (k === 'updates' && !on) S.update = null; draw(); if (!pop.hidden && menuFor === 'menu') viewMenuAt(`[data-act="pref"][data-k="${k}"]`); }
+  /* «Обновить»: сервер делает git pull и перезапускается на том же порту; вкладка ждёт его и перезагружается */
+  let updating = false;
+  function update(b) {
+    if (updating) return; updating = true; b.disabled = true; b.textContent = t('upd_going');
+    const fail = text => { updating = false; b.disabled = false; b.textContent = t('upd_btn'); toast(text, 9000); };
+    fetch(API + 'update', { method: 'POST' }).then(r => r.json()).then(r => {
+      if (!r.ok) return fail(t(r.reason === 'dirty' ? 'upd_dirty' : r.reason === 'not_git' ? 'upd_notgit' : 'upd_fail', { command: r.command || '', detail: r.detail || '' }));
+      if (r.version === r.from) { updating = false; S.update = null; closeMenu(); draw(); return toast(t('upd_same', { v: r.version })); }
+      try { sessionStorage.setItem('frontkick-updated', r.version); } catch { /* без хранилища — без тоста */ }
+      const ping = () => fetch(API + 'ping', { cache: 'no-store' }).then(x => { if (!x.ok) throw 0; }).then(() => Promise.resolve(live() ? putDraft() : null).finally(() => location.reload()), () => setTimeout(ping, 250));
+      setTimeout(ping, 700);
+    }, () => fail(t('upd_fail', { command: '', detail: '' })));
+  }
   function seg(key, items, label) { return `<div class="seg" role="group"${label ? ` aria-label="${label}"` : ''}><span class="thumb"></span>` + items.map(([v, t, ic]) => `<button type="button" data-act="set" data-k="${key}" data-v="${v}" aria-pressed="${UI[key] === v}">${ic ? I(ic) : ''}${t}</button>`).join('') + '</div>'; }
   // горячие клавиши в меню вида свёрнуты в строку; «?» открывает меню с ними
   let keysOpen = false;
@@ -862,10 +881,13 @@
   function viewMenu() {
     return `<div class="brand"><img src="logo.svg" alt="" width="20" height="20"><b>FrontKick</b>${S.version ? `<small>${esc(S.version)}</small>` : ''}` +
       (S.repo ? `<a class="gh-link" href="${esc(S.repo)}" target="_blank" rel="noopener noreferrer">${I('github')}GitHub</a>` : '') + '</div>' +
+      (S.update ? `<div class="upd-row"><span class="upd-dot" aria-hidden="true"></span><span class="upd-t"><b>${t('upd_new', { v: esc(S.update.latest) })}</b><a href="${esc(S.update.url)}" target="_blank" rel="noopener noreferrer">${t('upd_notes')}</a></span><button type="button" class="upd-b" data-act="update"${updating ? ' disabled' : ''}>${updating ? t('upd_going') : t('upd_btn')}</button></div>` : '') +
       `<h3>${t('side')}</h3>` + seg('side', [['left', t('side_left'), 'left'], ['right', t('side_right'), 'right']], t('side')) +
       `<h3>${t('mode')}</h3>` + seg('mode', [['dock', t('mode_dock_s'), 'beside'], ['float', t('mode_float_s'), 'over']], t('mode')) +
       `<h3>${t('theme')}</h3>` + seg('theme', [['auto', t('theme_auto_s'), 'desktop'], ['light', t('theme_light'), 'sun'], ['dark', t('theme_dark'), 'moon']], t('theme')) + '<hr>' +
-      (S && S.prefs ? `<button type="button" class="mi tg" role="switch" aria-checked="${pros()}" data-act="pros" data-v="${!pros()}"><span class="pc" aria-hidden="true"><b>+</b><b class="c">−</b></span><span>${t('pros')}</span><span class="track"><span class="knob"></span></span></button>` : '') +
+      (S && S.prefs ? `<button type="button" class="mi tg" role="switch" aria-checked="${pros()}" data-act="pref" data-k="pros" data-v="${!pros()}"><span class="pc" aria-hidden="true"><b>+</b><b class="c">−</b></span><span>${t('pros')}</span><span class="track"><span class="knob"></span></span></button>` +
+        `<button type="button" class="mi tg" role="switch" aria-checked="${expand()}" data-act="pref" data-k="expand" data-v="${!expand()}">${I('expand')}<span>${t('expand')}</span><span class="track"><span class="knob"></span></span></button>` +
+        `<button type="button" class="mi tg" role="switch" aria-checked="${pref('updates')}" data-act="pref" data-k="updates" data-v="${!pref('updates')}">${I('reload')}<span>${t('upd_check')}</span><span class="track"><span class="knob"></span></span></button>` : '') +
       `<button type="button" class="mi" data-act="copy">${I('copy')}${t('copy_answers')}</button><button type="button" class="mi" data-act="download">${I('download')}${t('download_json')}</button><hr>` +
       `<button type="button" class="mi kd" data-act="keys" aria-expanded="${keysOpen}">${I('kbd')}<span>${t('keys')}</span><span class="kh"><kbd>?</kbd></span>${I('chevr', 'ch')}</button>` +
       (keysOpen ? '<div class="keys">' + KEYS.map(([ks, l]) => `<span>${ks.map(x => `<kbd>${x}</kbd>`).join('')}</span><span>${t(l)}</span>`).join('') + '</div>' : '');
@@ -994,6 +1016,8 @@
       }
       draw();
       if (carried) { carried = false; changed(); toast(t('carried'), 5000); }
+      let upd = null; try { upd = sessionStorage.getItem('frontkick-updated'); sessionStorage.removeItem('frontkick-updated'); } catch { /* пусто */ }
+      if (upd) toast(t('upd_done', { v: upd }), 5000);
     });
   }
   /* панель обновилась на диске: вкладка перезагружается, но не посреди набора текста и не раньше, чем черновик записан */
@@ -1010,7 +1034,9 @@
     const es = new EventSource(API + 'events');
     es.onmessage = e => {
       const m = JSON.parse(e.data); if (!S) return;
+      if (updating) return;
       if (m.build && S.build && m.build !== S.build) { stale = true; return refresh(); }
+      if (JSON.stringify(m.update || null) !== JSON.stringify(S.update || null)) { S.update = m.update || null; draw(); if (!pop.hidden && menuFor === 'menu') viewMenuAt(); }
       if (m.round !== S.round) return load().then(() => toast(t('round_back', { n: S.round })));
       if ((m.rev || 0) !== (S.rev || 0)) return load().then(() => toast(t('round_amended'), 4000));
       if (m.status !== S.status || m.delivered !== S.delivered || m.progress.length !== S.progress.length) { S.status = m.status; S.delivered = m.delivered; S.progress = m.progress; draw(); }

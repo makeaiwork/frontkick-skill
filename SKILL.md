@@ -148,6 +148,10 @@ If there is no person in the session (an autonomous task-queue run, a pipeline s
 
 `node FK queue <project root>` prints the project's waiting reviews, one per line: `HUMAN` (waiting for the person), `ANSWERS` (the person answered, the agent has not picked up the answers; the path to `feedback-N.md` is in the line), `AGENT` (in progress), and finally `QUEUE=<n> human=<n> answers=<n>`. `queue --all` also lists accepted reviews (`DONE`). When the person asks to open the accumulated reviews, take the list and open them one at a time (`open`, `wait`, work on the answers, rounds until accepted), then the next one. `queue --open` opens all reviews waiting for the person at once, if they ask for that. Start reviews with the `ANSWERS` status by reading `feedback-N.md`.
 
+## Updates
+
+`open` prints `UPDATE=<version>` when a newer FrontKick release is out (checked once a day; the person can turn the check off). Tell the person once, in one line, that the panel's view menu has an Update button. Do not update on your own. When the person asks to update, run `node FK update`: `UPDATED=<old>→<new>` means done (review servers already running switch to the new version after `stop` and `open` (answers and draft are kept) or the panel's Update button), `UPDATE_FAILED=dirty|not_git|failed` comes with the reason and the command to run by hand: pass them on. `node FK update --check` only checks.
+
 ## Limits
 
 - One server per review, ports 4400–4499, only `127.0.0.1`. When done, stop it (`stop`).

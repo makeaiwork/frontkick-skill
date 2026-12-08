@@ -27,7 +27,7 @@ While the agent works, its steps appear above the field and a thin ring runs aro
 
 The screen menu (the arrow next to the desktop, tablet and phone icons) picks the device. For a computer it also draws what really takes the screen: the macOS menu bar, the Chrome window with its bookmarks bar, and the Dock. Each one takes height from the page, and the menu shows how much is left, so you see the mockup cut off where your users will. The browser and system are drawn in the panel's language.
 
-The view menu (the FrontKick logo) puts the panel on the left or right, beside the mockup or over it, switches the panel theme, hides the pros and cons of options if you find them too long, and lists the keyboard shortcuts (press `?`). When you hide pros and cons, the agent stops writing them.
+The view menu (the FrontKick logo) puts the panel on the left or right, beside the mockup or over it, switches the panel theme, hides the pros and cons of options if you find them too long, shows all questions expanded with their options at once instead of one at a time, and lists the keyboard shortcuts (press `?`). When you hide pros and cons, the agent stops writing them.
 
 ## Install
 
@@ -41,6 +41,12 @@ node ~/frontkick-skill/frontkick.mjs install
 `install` links the folder into the skills folders of the agents it finds: `~/.claude/skills/frontkick` for Claude Code and `~/.codex/skills/frontkick` for Codex. Then ask your agent to **"set up frontkick"**.
 
 Other agents that support Agent Skills (`SKILL.md`): put or link the folder into that agent's skills folder. Agents without skills support follow the rule that setup writes into `AGENTS.md`: it points to the full path of `SKILL.md`.
+
+## Updates
+
+Once a day FrontKick asks GitHub whether a newer release is out. When one is, a dot appears on the FrontKick logo, and the view menu shows the new version with **Update** and **What is new**. Update runs `git pull` in the skill folder and restarts the review server on the same address: the tab reloads by itself, your unsent answers stay, and an agent waiting for them keeps waiting. From the terminal: `node ~/frontkick-skill/frontkick.mjs update`.
+
+Update works when the folder is a git clone without local changes; otherwise FrontKick says so and prints the command to run by hand. Only releases count, not every commit. To stop checking, turn off **Check for updates** in the view menu.
 
 ## Setup
 
@@ -58,7 +64,7 @@ Node 18 or newer. No dependencies.
 
 ## Privacy and security
 
-Everything stays on your machine. The server binds to `127.0.0.1` only (ports 4400–4499) and rejects requests with any other `Host` header. The files of a review live in `<project>/.frontkick/<id>/`; add `.frontkick/` to `.gitignore` (the `new` command does this for you in a git repository). Your preferences are in `~/.config/frontkick/prefs.json`.
+Your reviews stay on your machine. The only request FrontKick makes to the internet is the daily update check: one request to the GitHub releases API (`api.github.com/repos/makeaiwork/frontkick-skill/releases/latest`) with nothing about you or your project; turn it off with **Check for updates** in the view menu. The server binds to `127.0.0.1` only (ports 4400–4499) and rejects requests with any other `Host` header. The files of a review live in `<project>/.frontkick/<id>/`; add `.frontkick/` to `.gitignore` (the `new` command does this for you in a git repository). Your preferences are in `~/.config/frontkick/prefs.json`, the result of the last update check in `~/.config/frontkick/update.json`.
 
 ## Languages
 
@@ -66,7 +72,7 @@ The panel UI is available in English and Russian and follows the language you wr
 
 ## CLI reference
 
-The agent runs these commands; you normally need only `install`.
+The agent runs these commands; you normally need only `install` and `update`.
 
 | Command | What it does |
 | --- | --- |
@@ -82,6 +88,7 @@ The agent runs these commands; you normally need only `install`.
 | `frontkick.mjs status <review.json>` | Where the review is now |
 | `frontkick.mjs stop <review.json>` | Stop the server |
 | `frontkick.mjs queue <project root> [--open] [--all]` | Project reviews waiting for the person or the agent |
+| `frontkick.mjs update [--check]` | Update the folder to the latest release (`git pull`); `--check` only asks whether one is out |
 
 The mockup and the panel share one address: the panel is at `/__review/`, everything else is the mockup itself (files from `target.root` or a proxy to `target.origin`). Nothing is injected into the mockup page. Full agent instructions are in [SKILL.md](SKILL.md).
 

@@ -183,10 +183,14 @@ button.step[aria-current='true'] { white-space: normal; }
 /* открытый вопрос обведён синим, как в первой версии панели: сразу видно, где вы (решение владельца 08.12.2026) */
 .it.cur[data-kind='q'] { box-shadow: 0 0 0 1.5px var(--ag), 0 4px 14px -8px rgba(0, 0, 0, .25); }
 /* открытый вопрос: номер у заголовка, пояснение, варианты и поле от левого края карточки (выбор владельца 08.12.2026, круг 4); заголовок на одной линии с названиями вариантов */
-.it.cur[data-kind='q'] { column-gap: 14px; }
-.it.cur[data-kind='q'] .op { column-gap: 8px; padding-left: 8px; }
+.it.cur[data-kind='q'], .it.open[data-kind='q'] { column-gap: 14px; }
+.it.cur[data-kind='q'] .op, .it.open[data-kind='q'] .op { column-gap: 8px; padding-left: 8px; }
 /* пояснение прижато к заголовку, от вариантов отделено: оно про заголовок, а не про первый вариант */
-.it.cur[data-kind='q'] .body > .qq:first-child { margin: -5px 0 4px; }
+.it.cur[data-kind='q'] .body > .qq:first-child, .it.open[data-kind='q'] .body > .qq:first-child { margin: -5px 0 4px; }
+/* настройка «Все вопросы раскрыты»: каждый вопрос карточкой с вариантами, текущий отличает только синяя обводка */
+.it.open { margin: 10px 8px; padding: 10px 10px 12px; border-radius: 12px; background: var(--card); box-shadow: var(--sh-card); }
+.it.open:hover, .it.todo.open, .it.todo.open:hover { background: var(--card); }
+.it.open .it-t { -webkit-line-clamp: unset; }
 .mk { display: grid; place-items: center; min-width: 20px; height: 20px; margin-top: -1px; font: 700 11.5px/1 var(--font); font-variant-numeric: tabular-nums; }
 .mk.q { border-radius: 6px; color: var(--fg2); box-shadow: inset 0 0 0 1.5px var(--line-2); }
 .it.cur .mk.q { background: #3b82f6; color: #fff; box-shadow: none; }
@@ -349,6 +353,19 @@ button.step[aria-current='true'] { white-space: normal; }
 .pop .gh-link:hover { background: var(--well); color: var(--fg); }
 .pop .gh-link:focus-visible { outline: 2px solid var(--acc); outline-offset: 1px; }
 .pop .gh-link .i { fill: currentColor; stroke: none; }
+/* вышла новая версия: точка на кнопке меню вида, строка с «Обновить» под шапкой меню */
+.ib.upd { position: relative; }
+.ib.upd::after { content: ''; position: absolute; top: 4px; right: 4px; width: 7px; height: 7px; border-radius: 50%; background: var(--acc); box-shadow: 0 0 0 2px var(--panel); }
+.pop .upd-row { display: flex; align-items: center; gap: 9px; margin: 0 2px 8px; padding: 8px 8px 8px 10px; border-radius: 10px; background: color-mix(in srgb, var(--acc) 12%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--acc) 30%, transparent); }
+.pop .upd-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--acc); }
+.pop .upd-t { display: grid; min-width: 0; font-size: 12.5px; line-height: 17px; }
+.pop .upd-t b { font-weight: 650; }
+.pop .upd-t a { color: var(--fg2); font-size: 12px; text-decoration: underline; text-underline-offset: 2px; text-decoration-color: var(--line-2); }
+.pop .upd-t a:hover { color: var(--fg); }
+.pop .upd-b { flex: none; margin-left: auto; padding: 6px 11px; border: 0; border-radius: 8px; background: var(--acc-btn); color: var(--on-acc); font: 600 12.5px/1 var(--font); cursor: pointer; }
+.pop .upd-b:hover:not(:disabled) { background: var(--acc-btn-h); }
+.pop .upd-b:disabled { opacity: .7; cursor: default; }
+.pop .upd-b:focus-visible, .pop .upd-t a:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
 
 /* меню вида: значки в переключателях, плюсы и минусы переключателем, клавиши свёрнуты */
 .seg button .i { width: 15px; height: 15px; }

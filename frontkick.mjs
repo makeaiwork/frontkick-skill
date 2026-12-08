@@ -15,6 +15,8 @@
    frontkick.mjs setup --use always|ask [--scope global|project] [--root <project root>] [--design html,app,figma,other]
                                                                             write the "when to open FrontKick" rule into the agents' instruction files
    frontkick.mjs setup --remove [--scope global|project] [--root <project root>]   take the rule out again
+   frontkick.mjs update [--check]                                           update this folder to the latest release (git pull);
+                                                                            --check only asks GitHub whether a newer release is out
 
    review.json may set "lang" ("ru", "en", ...): the panel speaks it, English when there is no dictionary for it.
    Mockup and panel share one address: the panel is /__review/, everything else is the mockup itself
@@ -25,7 +27,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 
-const VERSION = '0.1.0';
+const VERSION = '0.2.0';
 const REPO = 'https://github.com/makeaiwork/frontkick-skill';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
@@ -36,19 +38,65 @@ const [cmd, reviewArg, ...rest] = process.argv.slice(2);
 const flag = name => rest.includes('--' + name);
 const opt = (name, def) => { const i = rest.indexOf('--' + name); return i >= 0 ? rest[i + 1] : def; };
 
-if (!cmd || cmd === 'help' || (!reviewArg && !['install', 'setup'].includes(cmd))) { console.log(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('*/')[0].split('\n').slice(1).join('\n').replace('/* ', '')); process.exit(cmd ? 0 : 2); }
+if (!cmd || cmd === 'help' || (!reviewArg && !['install', 'setup', 'update'].includes(cmd))) { console.log(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('*/')[0].split('\n').slice(1).join('\n').replace('/* ', '')); process.exit(cmd ? 0 : 2); }
 const REVIEW = path.resolve(reviewArg || '.');
 const DIR = cmd === 'queue' || cmd === 'new' ? REVIEW : path.dirname(REVIEW);
 const F = { state: path.join(DIR, 'state.json'), draft: path.join(DIR, 'draft.json'), server: path.join(DIR, 'server.json') };
 const readJson = (file, def) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return def; } };
-/* настройки человека на все ревью и все порты: сейчас только «показывать плюсы и минусы у вариантов» */
+/* настройки человека на все ревью и все порты: плюсы и минусы у вариантов, все вопросы раскрыты, проверять обновления */
 const PREFS = path.join(os.homedir(), '.config', 'frontkick', 'prefs.json');
-const prefs = () => Object.assign({ pros: true }, readJson(PREFS, {}));
+const prefs = () => Object.assign({ pros: true, expand: false, updates: true }, readJson(PREFS, {}));
 function savePrefs(next) {
   const p = prefs();
-  if (typeof next.pros === 'boolean') p.pros = next.pros;
+  for (const k of ['pros', 'expand', 'updates']) if (typeof next[k] === 'boolean') p[k] = next[k];
   fs.mkdirSync(path.dirname(PREFS), { recursive: true }); fs.writeFileSync(PREFS, JSON.stringify(p, null, 2) + '\n');
   return p;
+}
+
+/* ---------- обновления: раз в сутки спрашиваем GitHub о последнем выпуске ----------
+   Один запрос без данных о человеке и проекте; ответ лежит в кэше, выключается настройкой «Проверять обновления». */
+const UPDATE_CACHE = path.join(os.homedir(), '.config', 'frontkick', 'update.json');
+const LATEST = 'https://api.github.com/repos/makeaiwork/frontkick-skill/releases/latest';
+const DAY = 864e5;
+function newer(a, b) {
+  const x = String(a || '').replace(/^v/, '').split('.').map(n => parseInt(n, 10) || 0), y = String(b || '').replace(/^v/, '').split('.').map(n => parseInt(n, 10) || 0);
+  for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
+  return false;
+}
+/* что знает кэш, без сети: выпуск новее этой версии или null */
+function cachedUpdate() {
+  const c = readJson(UPDATE_CACHE, null);
+  return c && c.latest && newer(c.latest, VERSION) ? { latest: c.latest, url: c.url || REPO + '/releases' } : null;
+}
+const knownUpdate = () => (prefs().updates === false ? null : cachedUpdate());
+/* спросить GitHub, если кэш старше суток (или force); сбой сети без force молчит и оставляет прежний кэш */
+async function checkUpdate(force) {
+  if (prefs().updates === false && !force) return null;
+  const c = readJson(UPDATE_CACHE, null);
+  if (force || !c || !(Date.now() - Date.parse(c.checkedAt) < DAY)) {
+    try {
+      const res = await fetch(LATEST, { headers: { 'user-agent': 'frontkick', accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(5000) });
+      if (!res.ok && res.status !== 404) throw new Error('GitHub answered ' + res.status);
+      const r = res.ok ? await res.json() : {};   /* 404: выпусков ещё нет */
+      fs.mkdirSync(path.dirname(UPDATE_CACHE), { recursive: true });
+      writeJson(UPDATE_CACHE, { checkedAt: new Date().toISOString(), latest: String(r.tag_name || '').replace(/^v/, '') || null, url: r.html_url || null });
+    } catch (error) { if (force) throw error; }
+  }
+  return force ? cachedUpdate() : knownUpdate();
+}
+/* обновить папку навыка: git pull --ff-only, только если это клон без своих правок */
+function pullUpdate() {
+  const command = `git -C "${HERE}" pull --ff-only`;
+  if (!fs.existsSync(path.join(HERE, '.git'))) return { ok: false, reason: 'not_git', command };
+  const git = (...a) => spawnSync('git', ['-C', HERE, ...a], { encoding: 'utf8', timeout: 60000 });
+  const why = r => (r.error ? r.error.message : (r.stderr || '').trim().split('\n').pop()) || 'git failed';
+  const st = git('status', '--porcelain', '--untracked-files=no');
+  if (st.error || st.status !== 0) return { ok: false, reason: 'failed', detail: why(st), command };
+  if (st.stdout.trim()) return { ok: false, reason: 'dirty', command };
+  const p = git('pull', '--ff-only', '--quiet');
+  if (p.error || p.status !== 0) return { ok: false, reason: 'failed', detail: why(p), command };
+  const version = (fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').match(/const VERSION = '([^']+)'/) || [])[1] || VERSION;
+  return { ok: true, from: VERSION, version };
 }
 const writeJson = (file, data) => { const tmp = file + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(data, null, 2)); fs.renameSync(tmp, file); };
 const die = (text, code = 1) => { console.error(text); process.exit(code); };
@@ -153,9 +201,19 @@ if (cmd === 'setup') {
   console.log('Other agents: paste this rule into their instructions file.\n' + block);
   process.exit(0);
 }
+if (cmd === 'update') {
+  let u;
+  try { u = await checkUpdate(true); } catch (error) { if (process.argv.includes('--check')) die('UPDATE_CHECK_FAILED  ' + error.message); }
+  if (process.argv.includes('--check')) { console.log(u ? `UPDATE=${u.latest}  installed ${VERSION}; what is new: ${u.url}` : `UP_TO_DATE=${VERSION}`); process.exit(0); }
+  const r = pullUpdate();
+  if (!r.ok) die(`UPDATE_FAILED=${r.reason}${r.detail ? '  ' + r.detail : ''}\n` + (r.reason === 'not_git' ? 'This folder is not a git clone: download the release again, or clone ' + REPO
+    : r.reason === 'dirty' ? 'This folder has local changes; git pull would mix them in. Commit or drop them, then: ' + r.command : 'Run it by hand to see why: ' + r.command));
+  console.log(r.version === r.from ? `UP_TO_DATE=${r.version}` : `UPDATED=${r.from}→${r.version}  Review servers that are running now keep the old version until they restart: stop and open again (answers and draft are kept), or "Update" in the panel.`);
+  process.exit(0);
+}
 
 /* ---------- команды агента: говорят с уже поднятым сервером ---------- */
-async function call(route, { method = 'GET', body, timeout } = {}) {
+async function call(route, { method = 'GET', body, timeout, retry } = {}) {
   const info = readJson(F.server);
   if (!info) die('The review server is not running. First: frontkick.mjs open ' + reviewArg);
   const ctl = new AbortController(), timer = timeout ? setTimeout(() => ctl.abort(), timeout) : null;
@@ -165,6 +223,7 @@ async function call(route, { method = 'GET', body, timeout } = {}) {
     return { status: res.status, data: await res.json() };
   } catch (error) {
     if (error.name === 'AbortError') return { status: 0, data: null };
+    if (retry) return { status: -1, data: null };
     die('The review server is not responding (' + error.message + '). Start it again: frontkick.mjs open ' + reviewArg);
   } finally { clearTimeout(timer); }
 }
@@ -241,12 +300,18 @@ if (cmd === 'new') {
   console.log('REVIEW_URL=' + url);
   console.log('Next: frontkick.mjs wait ' + reviewArg + '  (returns when the person presses "Send to agent")');
   if (!prefs().use) console.log('SETUP=none  First run: after this review, ask the person when to open FrontKick (see "Setup" in SKILL.md).');
+  const u = knownUpdate();
+  if (u) console.log(`UPDATE=${u.latest}  FrontKick ${u.latest} is out (installed ${VERSION}). The panel shows it in the view menu with an Update button; tell the person once, do not update on your own. What is new: ${u.url}`);
 } else if (cmd === 'wait') {
   const until = Date.now() + Number(opt('timeout', '0')) * 1000;
+  /* сервер перезапускается после обновления из панели: ожидание переживает короткий обрыв */
+  let down = 0;
   for (;;) {
     const left = until > Date.now() ? until - Date.now() : 0;
     if (opt('timeout') && !left) { console.log('WAITING: the person has not sent the answers yet. Run wait again.'); process.exit(3); }
-    const { status, data } = await call('wait' + (flag('again') ? '?again=1' : ''), { timeout: Math.min(left || 50000, 50000) });
+    const { status, data } = await call('wait' + (flag('again') ? '?again=1' : ''), { timeout: Math.min(left || 50000, 50000), retry: true });
+    if (status === -1) { if (++down > 30) die('The review server is not responding. Start it again: frontkick.mjs open ' + reviewArg); await new Promise(r => setTimeout(r, 1000)); continue; }
+    down = 0;
     if (status === 200 && data?.feedback) { console.log(data.markdown); console.log('\nFEEDBACK_JSON=' + data.file); process.exit(0); }
     if (status === 200 && data?.extra) { console.log(data.markdown); console.log('\nEXTRA_JSON=' + data.file); process.exit(0); }
   }
@@ -302,7 +367,7 @@ function serve() {
   const save = () => { writeJson(F.state, state); push(); };
   /* версия панели: вкладка, открытая со старой версией, перезагружается сама */
   const build = () => Math.max(...fs.readdirSync(APP).map(name => fs.statSync(path.join(APP, name)).mtimeMs));
-  const view = () => ({ prefs: prefs(), version: VERSION, repo: REPO, build: build(), id: review.id || path.basename(DIR), title: review.title || '', agent: review.agent || '', lang: review.lang || '', entry: target.entry || '', devices: review.devices || null,
+  const view = () => ({ prefs: prefs(), version: VERSION, repo: REPO, update: knownUpdate(), build: build(), id: review.id || path.basename(DIR), title: review.title || '', agent: review.agent || '', lang: review.lang || '', entry: target.entry || '', devices: review.devices || null,
     round: state.round, rev: current().rev || 0, status: state.status, delivered: current().delivered, brief: current().brief, sent: current().feedback, progress: state.progress,
     previous: state.rounds.length > 1 ? state.rounds[state.rounds.length - 2].feedback : null, draft: readJson(F.draft, null) });
 
@@ -310,7 +375,7 @@ function serve() {
   /* панель обновили на диске: открытые вкладки узнают об этом сразу */
   let poke = null;
   try { fs.watch(APP, () => { clearTimeout(poke); poke = setTimeout(() => push(), 300); }); } catch { /* без слежения вкладка узнает при следующем событии */ }
-  const event = () => `data: ${JSON.stringify({ build: build(), round: state.round, rev: current().rev || 0, status: state.status, delivered: current().delivered, progress: state.progress })}\n\n`;
+  const event = () => `data: ${JSON.stringify({ build: build(), update: knownUpdate(), round: state.round, rev: current().rev || 0, status: state.status, delivered: current().delivered, progress: state.progress })}\n\n`;
   const push = () => { for (const res of streams) res.write(event()); };
   const delivery = () => { const r = current(); return { feedback: r.feedback, markdown: markdown(review, r), file: path.join(DIR, `feedback-${r.n}.json`) }; };
   /* добавка: человек дослал ответ на пропущенный вопрос или комментарий, пока агент работает над кругом */
@@ -329,7 +394,19 @@ function serve() {
     if (req.method !== 'GET' && from && new URL(from).host !== req.headers.host) return json(res, 403, { error: say('foreign') });
     if (route === 'ping') return json(res, 200, { ok: true });
     if (route === 'state') return json(res, 200, view());
-    if (route === 'prefs' && req.method === 'POST') { savePrefs(await body(req)); return json(res, 200, view()); }
+    if (route === 'prefs' && req.method === 'POST') {
+      const was = prefs().updates, p = savePrefs(await body(req));
+      /* проверку обновлений включили: спросить GitHub сразу, ответ придёт событием */
+      if (p.updates && was === false) checkUpdate().then(push, () => {});
+      return json(res, 200, view());
+    }
+    /* «Обновить» в панели: git pull, затем сервер перезапускается на том же порту новой версией; вкладка перезагрузится сама */
+    if (route === 'update' && req.method === 'POST') {
+      const r = pullUpdate();
+      json(res, r.ok ? 200 : 409, r);
+      if (r.ok && r.version !== r.from) setTimeout(restart, 150);
+      return;
+    }
     if (route === 'events') {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
       res.write('retry: 1500\n\n' + event()); streams.add(res); req.on('close', () => streams.delete(res)); return;
@@ -443,7 +520,20 @@ function serve() {
     up.on('error', () => socket.destroy()); socket.on('error', () => up.destroy());
   });
   let port = Number(opt('port', '4400'));
-  server.on('error', error => { if (error.code === 'EADDRINUSE' && port < 4499) server.listen(++port, '127.0.0.1'); else die('Port is busy: ' + error.message); });
+  /* перезапуск после обновления занимает тот же порт: прежний процесс отпускает его не сразу */
+  let tries = 0;
+  server.on('error', error => {
+    if (error.code === 'EADDRINUSE' && flag('restart') && tries++ < 50) return setTimeout(() => server.listen(port, '127.0.0.1'), 100);
+    if (error.code === 'EADDRINUSE' && port < 4499) server.listen(++port, '127.0.0.1'); else die('Port is busy: ' + error.message);
+  });
+  function restart() {
+    server.close(); for (const res of streams) res.end(); streams.clear();
+    spawn(process.execPath, [fileURLToPath(import.meta.url), 'serve', REVIEW, '--port', String(port), '--restart'], { detached: true, stdio: 'ignore' }).unref();
+    setTimeout(() => process.exit(0), 50);
+  }
+  /* выпуск проверяется при старте и потом раз в сутки, пока сервер жив */
+  const look = () => checkUpdate().then(u => { if (u) push(); }, () => {});
+  look(); setInterval(look, DAY / 4).unref();
   server.on('listening', () => { writeJson(F.server, { port, pid: process.pid, review: REVIEW }); writeJson(F.state, state); });
   server.listen(port, '127.0.0.1');
 }
