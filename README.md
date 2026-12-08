@@ -27,7 +27,15 @@ While the agent works, its steps appear above the field and a thin ring runs aro
 
 The screen menu (the arrow next to the desktop, tablet and phone icons) picks the device. For a computer it also draws what really takes the screen: the macOS menu bar, the Chrome window with its bookmarks bar, and the Dock. Each one takes height from the page, and the menu shows how much is left, so you see the mockup cut off where your users will. The browser and system are drawn in the panel's language.
 
+![MacBook Air 13 picked in the screen menu: the pricing page drawn inside the macOS menu bar, a Chrome window with its bookmarks bar, and the Dock; switches for each, and the page height that is left](assets/screenshots/screen.png)
+
+Phones and tablets show the mockup at their real size, so you review the mobile layout without leaving the panel.
+
+![The same pricing page on an iPhone 16 next to the panel](assets/screenshots/phone.png)
+
 The view menu (the FrontKick logo) puts the panel on the left or right, beside the mockup or over it, switches the panel theme, hides the pros and cons of options if you find them too long, shows all questions expanded with their options at once instead of one at a time, and lists the keyboard shortcuts (press `?`). When you hide pros and cons, the agent stops writing them.
+
+![The view menu: a new version is out with an Update button, switches for pros and cons, all questions expanded and update checks](assets/screenshots/view-menu.png)
 
 ## Install
 
