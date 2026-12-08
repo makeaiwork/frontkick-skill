@@ -890,7 +890,7 @@
       `<button type="button" class="chk${chk === 'busy' ? ' spin' : ''}" data-act="check-upd" aria-label="${chk === 'busy' ? t('upd_checking') : t('upd_check_now')}" data-tip="${t('upd_check_now')}"${chk === 'busy' ? ' aria-disabled="true"' : ''}>${I('reload')}</button>` +
       (S.repo ? `<a class="gh-link" href="${esc(S.repo)}" target="_blank" rel="noopener noreferrer">${I('github')}GitHub</a>` : '') + '</div>' +
       (S.update ? `<div class="upd-row"><span class="upd-dot" aria-hidden="true"></span><span class="upd-t"><b>${t('upd_new', { v: esc(S.update.latest) })}</b><button type="button" class="wn-tg" data-act="notes" data-m="next">${t('upd_notes')}</button></span><button type="button" class="upd-b" data-act="update"${updating ? ' disabled' : ''}>${updating ? t('upd_going') : t('upd_btn')}</button></div>` : '') +
-      (!S.update && (chk === 'latest' || chk === 'error') ? `<div class="chk-slot${chk === 'error' ? ' bad' : ''}" role="status">${I(chk === 'error' ? 'warn' : 'check')}<span>${chk === 'error' ? t('upd_check_fail') : t('upd_latest')}</span>${chk === 'latest' ? `<small>${t('upd_just')}</small>` : ''}</div>` : '') +
+      (!S.update && (chk === 'latest' || chk === 'error' || chk === 'old') ? `<div class="chk-slot${chk === 'latest' ? '' : ' bad'}" role="status">${I(chk === 'latest' ? 'check' : 'warn')}<span>${chk === 'error' ? t('upd_check_fail') : chk === 'old' ? t('upd_old') : t('upd_latest')}</span>${chk === 'latest' ? `<small>${t('upd_just')}</small>` : ''}</div>` : '') +
       `<h3>${t('side')}</h3>` + seg('side', [['left', t('side_left'), 'left'], ['right', t('side_right'), 'right']], t('side')) +
       `<h3>${t('mode')}</h3>` + seg('mode', [['dock', t('mode_dock_s'), 'beside'], ['float', t('mode_float_s'), 'over']], t('mode')) +
       `<h3>${t('theme')}</h3>` + seg('theme', [['auto', t('theme_auto_s'), 'desktop'], ['light', t('theme_light'), 'sun'], ['dark', t('theme_dark'), 'moon']], t('theme')) + '<hr>' +
@@ -907,8 +907,9 @@
   function checkUpd() {
     if (chk === 'busy') return;
     chk = 'busy'; viewMenuAt('[data-act="check-upd"]');
-    fetch(API + 'check-update', { method: 'POST' }).then(r => r.json()).then(r => { if (!r.ok) throw 0; S.update = r.update || null; chk = r.update ? null : 'latest'; })
-      .catch(() => { chk = 'error'; })
+    /* 404: сервер ревью запущен прежней версией и такого запроса не знает; пробуем перезапустить его новой */
+    fetch(API + 'check-update', { method: 'POST' }).then(r => { if (r.status === 404) throw 'old'; return r.json(); }).then(r => { if (!r.ok) throw 0; S.update = r.update || null; chk = r.update ? null : 'latest'; })
+      .catch(why => { chk = why === 'old' ? 'old' : 'error'; if (why === 'old') revive(true); })
       .finally(() => { draw(); if (!pop.hidden && menuFor === 'menu') viewMenuAt(S.update ? '.upd-b' : '[data-act="check-upd"]'); });
   }
   /* ---------- «Что нового»: окно с заметками о версиях ----------
@@ -1068,7 +1069,11 @@
       }
       if (fresh) {
         const first = Q().find(q => !answered(q)); if (first && !S.brief.replies.length) cur = { kind: 'q', id: first.id };
-        const start = norm((first && cur && viewOf('q', first)) || S.entry);
+        /* круг без вопросов и без ответов агента: смотреть надо сделанное, поэтому список сделанного раскрыт и открыт экран
+           первого пункта, а не прежняя страница. Раскрываем один раз на круг: свернул человек — так и останется */
+        const ci = live() && !Q().length && !S.brief.replies.length ? S.brief.changes.findIndex(c => c.view || (c.areas && c.areas.length)) : -1;
+        if (ci >= 0) { cur = { kind: 'c', id: ci }; const key = S.id + ':' + S.round; if (UI.agentAuto !== key) { UI.agentAuto = UI.agentOpen = key; keepUI(); } }
+        const start = norm((first && cur && viewOf('q', first)) || (ci >= 0 && S.brief.changes[ci].view) || S.entry);
         if (loc() !== start || frame.src === '') { scrollAfterLoad = true; frame.src = '/' + start; } else fwin().location.reload();
       }
       draw();
@@ -1085,7 +1090,26 @@
     const a = document.activeElement;
     if (!composer.hidden || editing || sending || (a && /^(TEXTAREA|INPUT)$/.test(a.tagName))) return;
     stale = false; clearTimeout(saveT);
-    Promise.resolve(live() ? putDraft() : null).finally(() => location.reload());
+    reloadWhenUp();
+  }
+  /* сервер мог как раз перезапускаться: ждём, пока ответит, записываем черновик и только тогда перезагружаем вкладку */
+  function reloadWhenUp() {
+    fetch(API + 'ping', { cache: 'no-store' }).then(x => { if (!x.ok) throw 0; })
+      .then(() => Promise.resolve(S && live() ? putDraft() : null).finally(() => location.reload()), () => setTimeout(reloadWhenUp, 300));
+  }
+  /* Панель новее сервера: файлы навыка обновили, а сервер этого ревью запущен прежней версией (у него нет api или оно меньше).
+     Просим его обновиться: он увидит новую версию на диске и перезапустится ею, вкладка перезагрузится. Один раз на сборку панели. */
+  const API_LEVEL = 2;
+  function revive(again) {
+    if (!S || (S.api || 1) >= API_LEVEL || updating) return;
+    const key = 'frontkick-revive-' + S.build;
+    try { if (!again && sessionStorage.getItem(key)) return; sessionStorage.setItem(key, '1'); } catch { /* без хранилища попробуем один раз за загрузку */ }
+    fetch(API + 'update', { method: 'POST' }).then(r => r.json()).then(r => {
+      if (!r.ok || r.version === r.from) return;
+      updating = true;
+      try { sessionStorage.setItem('frontkick-updated', r.version); sessionStorage.setItem('frontkick-updated-from', r.from); } catch { /* без сообщения */ }
+      setTimeout(reloadWhenUp, 700);
+    }, () => {});
   }
   setInterval(refresh, 1500);
   function listen() {
@@ -1093,6 +1117,8 @@
     es.onmessage = e => {
       const m = JSON.parse(e.data); if (!S) return;
       if (updating) return;
+      /* сервер перезапустился новой версией (обновление навыка): вкладка перезагружается и после этого скажет, до какой версии обновилась */
+      if (m.version && S.version && m.version !== S.version) { try { sessionStorage.setItem('frontkick-updated', m.version); sessionStorage.setItem('frontkick-updated-from', S.version); } catch { /* без сообщения */ } stale = true; return refresh(); }
       if (m.build && S.build && m.build !== S.build) { stale = true; return refresh(); }
       if (JSON.stringify(m.update || null) !== JSON.stringify(S.update || null)) { S.update = m.update || null; draw(); if (!pop.hidden && menuFor === 'menu') viewMenuAt(); }
       if (m.round !== S.round) return load().then(() => toast(t('round_back', { n: S.round })));
@@ -1122,6 +1148,6 @@
   toastEl.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; const run = b.classList.contains('go') ? toastRun : null; toastRun = null; toastEl.hidden = true; if (run) run(); });
 
   staticText(); layout();
-  load().then(listen, () => { panel.innerHTML = `<p class="empty">${t('server_down')}</p>`; });
+  load().then(() => { listen(); revive(); }, () => { panel.innerHTML = `<p class="empty">${t('server_down')}</p>`; });
   requestAnimationFrame(tick);
 })();

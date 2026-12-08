@@ -2,9 +2,11 @@
 /* frontkick: design review in the browser. Local server and agent commands. No dependencies, Node 18+.
 
    frontkick.mjs new   <project root> <id>                                 review folder <root>/.frontkick/<id>/, kept out of git
-   frontkick.mjs open  <review.json> [--port N] [--no-browser] [--fresh]   start the review server and open the tab
+   frontkick.mjs open  <review.json> [--port N] [--no-browser] [--fresh] [--force]
+                                                                            check review.json, start the review server and open the tab;
+                                                                            ERROR lines mean it was not opened (exit code 5), --force opens anyway
    frontkick.mjs wait  <review.json> [--timeout sec] [--again]             wait for "Send to agent", print the answers
-   frontkick.mjs round <review.json> <round.json> [--amend]                next round: the agent's replies, new questions;
+   frontkick.mjs round <review.json> <round.json> [--amend] [--force]      next round: the agent's replies, new questions;
                                                                             --amend replaces the current round until the person sends it
    frontkick.mjs note  <review.json> "text"                                a "what I'm doing now" line in the tab
    frontkick.mjs status <review.json>                                      where the review is now
@@ -30,7 +32,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 
-const VERSION = '0.2.1';
+const VERSION = '0.2.2';
 const REPO = 'https://github.com/makeaiwork/frontkick-skill';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
@@ -191,8 +193,14 @@ function ruleBlock(use, design) {
   L.push(END);
   return L.join('\n');
 }
+/* в файле либо один целый блок правила, либо ни одного; начало без конца или два блока руками не трогаем: замена вырезала бы чужой текст между маркерами */
+function damaged(text) {
+  const n = mark => text.split(mark).length - 1, begins = n(BEGIN), ends = n(END);
+  return !((begins === 0 && ends === 0) || (begins === 1 && ends === 1 && text.indexOf(END) > text.indexOf(BEGIN)));
+}
 function putBlock(file, block) {
   const old = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+  if (damaged(old)) throw new Error('the frontkick markers in this file are damaged (a start line without an end line, or two blocks); remove the leftover marker lines by hand, then run setup again');
   const a = old.indexOf(BEGIN), b = old.indexOf(END);
   let next;
   if (a >= 0 && b > a) next = old.slice(0, a) + (block || '') + old.slice(b + END.length);
@@ -206,15 +214,22 @@ function putBlock(file, block) {
   fs.writeFileSync(file, next);
   return true;
 }
-/* правило из прежней версии навыка: переписать по сохранённым ответам там, где оно уже стоит (обновление, open, install) */
+/* записать или убрать правило так, чтобы сбой (нет прав, повреждённые маркеры) не ронял команду: 'wrote', 'same' или ошибка */
+const safePut = (file, block) => { try { return putBlock(file, block) ? 'wrote' : 'same'; } catch (error) { return error; } };
+/* правило из прежней версии навыка: переписать по сохранённым ответам там, где оно уже стоит (обновление, open, install).
+   Побочная работа: её сбой не должен мешать открыть ревью, поэтому ошибка только печатается */
 function refreshRule() {
-  const p = prefs();
-  if (!p.use) return;
-  const block = ruleBlock(p.use, p.design || []);
-  for (const [agent, file] of ruleTargets(p.scope || 'global', p.root || '.')) {
-    if (!fs.existsSync(file) || !fs.readFileSync(file, 'utf8').includes(BEGIN)) continue;
-    if (putBlock(file, block)) console.log(`RULE_UPDATED=${file}  ${agent}`);
-  }
+  try {
+    const p = prefs();
+    if (!p.use) return;
+    const block = ruleBlock(p.use, p.design || []);
+    for (const [agent, file] of ruleTargets(p.scope || 'global', p.root || '.')) {
+      if (!fs.existsSync(file) || !fs.readFileSync(file, 'utf8').includes(BEGIN)) continue;
+      const r = safePut(file, block);
+      if (r === 'wrote') console.log(`RULE_UPDATED=${file}  ${agent}`);
+      else if (r instanceof Error) console.log(`RULE_SKIPPED=${file}  ${agent}: ${r.message}`);
+    }
+  } catch (error) { console.log('RULE_SKIPPED  ' + error.message); }
 }
 if (cmd === 'install') {
   /* ссылки на эту папку из папок навыков установленных агентов */
@@ -250,7 +265,7 @@ if (cmd === 'setup') {
   }
   if (has('refresh')) { refreshRule(); process.exit(0); }
   if (has('remove')) {
-    for (const [agent, file] of ruleTargets(scope, root)) if (putBlock(file, '')) console.log(`REMOVED=${file}  ${agent}`);
+    for (const [agent, file] of ruleTargets(scope, root)) { const r = safePut(file, ''); if (r === 'wrote') console.log(`REMOVED=${file}  ${agent}`); else if (r instanceof Error) console.log(`SKIPPED=${file}  ${agent}: ${r.message}`); }
     delete p.use; delete p.scope; delete p.root; delete p.design;
     fs.mkdirSync(path.dirname(PREFS), { recursive: true }); fs.writeFileSync(PREFS, JSON.stringify(p, null, 2) + '\n');
     console.log('SETUP=none');
@@ -262,9 +277,9 @@ if (cmd === 'setup') {
   const targets = ruleTargets(scope, root);
   if (!targets.length) die('No agent folder found in your home folder (~/.claude, ~/.codex, ~/.gemini). Use --scope project --root <project root>.');
   /* смена области: правило из прежнего места убирается, чтобы не осталось двух */
-  if (p.use && (p.scope !== scope || (scope === 'project' && p.root !== root))) for (const [, file] of ruleTargets(p.scope, p.root || '.')) putBlock(file, '');
+  if (p.use && (p.scope !== scope || (scope === 'project' && p.root !== root))) for (const [, file] of ruleTargets(p.scope, p.root || '.')) safePut(file, '');
   const block = ruleBlock(use, design);
-  for (const [agent, file] of targets) console.log((putBlock(file, block) ? 'WROTE=' : 'UNCHANGED=') + file + '  ' + agent);
+  for (const [agent, file] of targets) { const r = safePut(file, block); console.log((r === 'wrote' ? 'WROTE=' : r === 'same' ? 'UNCHANGED=' : 'SKIPPED=') + file + '  ' + agent + (r instanceof Error ? ': ' + r.message : '')); }
   Object.assign(p, { use, scope, design, setupAt: new Date().toISOString() }); if (scope === 'project') p.root = root; else delete p.root;
   fs.mkdirSync(path.dirname(PREFS), { recursive: true }); fs.writeFileSync(PREFS, JSON.stringify(p, null, 2) + '\n');
   console.log(`SETUP=${use} scope=${scope}`);
@@ -318,11 +333,30 @@ async function alive() {
 const SELF = fileURLToPath(import.meta.url);
 /* подсказки агенту: заголовки, которые не поместятся в одну строку панели; ревью при этом открывается */
 const TITLE_MAX = 36, OPTION_MAX = 30, REVIEW_MAX = 30;
-function lint(brief) {
-  const out = [];
+/* Возвращает число ошибок. ERROR — то, из-за чего человеку нечего смотреть или панель сломается: вариант без экрана,
+   два варианта с одним экраном, страницы нет, повторный id. С ошибками open и round ничего не показывают (кроме --force).
+   WARN — то, что стоит поправить, но ревью открывается: длинные заголовки, вопрос без рамки. */
+function lint(brief, review) {
+  const out = [], bad = [];
+  const target = (review && review.target) || {}, root = target.root ? path.resolve(DIR, target.root) : null;
+  /* страница макета есть на диске (для target.root; у работающего приложения адрес проверить нечем) */
+  const lost = view => {
+    if (!root || typeof view !== 'string' || !view.trim()) return false;
+    let full; try { full = path.join(root, decodeURIComponent(view.split(/[?#]/)[0])); } catch { return true; }
+    try { if (fs.statSync(full).isDirectory()) full = path.join(full, 'index.html'); return !fs.existsSync(full); } catch { return true; }
+  };
+  const page = (what, view) => { if (lost(view)) bad.push(`${what}: page "${view}" is not in the mockup folder ${root}`); };
+  if (review === brief && target.entry) page('target.entry', target.entry);
+  (brief.changes || []).forEach((c, i) => page(`change ${i + 1} "${(c.title || '').slice(0, 24)}"`, c.view));
+  (brief.replies || []).forEach(r => page(`reply to ${r.to}`, r.view));
+  const ids = new Set();
   /* заголовок ревью стоит в шапке панели рядом с кнопками: одна строка — до 30 знаков, дальше перенос на вторую */
   if ((brief.title || '').length > REVIEW_MAX) out.push(`review title is ${brief.title.length} chars, one line of the panel header fits up to ${REVIEW_MAX}; name the screen or the task in a few words, the rest goes to summary`);
   for (const q of brief.questions || []) {
+    if (!q.id || typeof q.id !== 'string') bad.push(`question "${(q.title || '').slice(0, 24)}" has no id`);
+    else if (ids.has(q.id)) bad.push(`question id "${q.id}" is used twice; ids must be unique`);
+    else ids.add(q.id);
+    if ((q.options || []).length < 2) bad.push(`question ${q.id} has ${(q.options || []).length} option(s); a choice needs at least two`);
     if ((q.title || '').length > TITLE_MAX) out.push(`question ${q.id}: title is ${q.title.length} chars, one line fits up to ${TITLE_MAX}; move the detail to text`);
     for (const o of q.options || []) if ((o.title || '').length > OPTION_MAX) out.push(`question ${q.id}: option "${o.title.slice(0, 24)}…" is ${o.title.length} chars, one line fits up to ${OPTION_MAX}; move the detail to note`);
     /* вопрос про видимое: у каждого варианта свой экран и рамка на месте; невизуальный — явно "view": false и пояснение в text */
@@ -330,15 +364,29 @@ function lint(brief) {
       if (!(q.text || '').trim()) out.push(`question ${q.id} is marked "view": false; say in text what it is about and where it shows in the product`);
       continue;
     }
-    for (const o of q.options || []) if (!o.view) out.push(`question ${q.id}: option "${(o.title || '').slice(0, 24)}" has no view, so the person cannot see it; draw it in the mockup and give it an address, or mark the question "view": false if it is not visual`);
-    if (!(q.areas || []).length && !(q.options || []).some(o => (o.areas || []).length)) out.push(`question ${q.id} has no areas; outline the place it is about`);
+    page(`question ${q.id}`, q.view);
+    const seen = new Map();
+    for (const o of q.options || []) {
+      const name = (o.title || '').slice(0, 24);
+      if (!o.view || typeof o.view !== 'string') { bad.push(`question ${q.id}: option "${name}" has no view, so the person cannot see it; draw it in the mockup and give it an address, or mark the question "view": false if it is not visual`); continue; }
+      page(`question ${q.id}, option "${name}"`, o.view);
+      const key = o.view.trim();
+      if (seen.has(key)) bad.push(`question ${q.id}: options "${seen.get(key)}" and "${name}" share the view "${key}", so they look the same; each option needs its own screen`);
+      else seen.set(key, name);
+    }
+    /* рамку панель рисует только по areas самого вопроса */
+    if (!(q.areas || []).length) out.push(`question ${q.id} has no areas; outline the place it is about` + ((q.options || []).some(o => (o.areas || []).length) ? ' (areas on an option are not drawn: move them to the question)' : ''));
   }
   if (!prefs().pros && (brief.questions || []).some(q => (q.options || []).some(o => (o.pro || []).length || (o.con || []).length)))
     out.push('the person hides pros and cons of options (PROS=off); leave out pro and con, put the key trade-off into note');
+  for (const text of bad) console.log('ERROR ' + text);
   for (const text of out) console.log('WARN ' + text);
-  if (out.length) console.log(`WARN=${out.length}  Fix the file before the person looks: a short title matters more than the wording, and every visual option needs its own view and outlined area.`);
+  if (out.length) console.log(`WARN=${out.length}  Worth fixing: a short title matters more than the wording, and a question needs its place outlined.`);
   if (!prefs().pros) console.log('PROS=off  The person hides pros and cons: write options without pro and con.');
+  return bad.length;
 }
+/* почему файл не читается как JSON: место ошибки словами парсера */
+const jsonError = file => { try { JSON.parse(fs.readFileSync(file, 'utf8')); return ''; } catch (error) { return error.message; } };
 /* где ревью сейчас, по файлам на диске: сервер для этого не нужен */
 function stage(dir) {
   const st = readJson(path.join(dir, 'state.json'));
@@ -376,15 +424,27 @@ if (cmd === 'new') {
   if (flag('open')) for (const x of list.filter(x => x.key === 'human')) spawnSync(process.execPath, [SELF, 'open', x.file], { stdio: 'inherit' });
 } else if (cmd === 'open') {
   if (!fs.existsSync(REVIEW)) die('No review file: ' + REVIEW);
-  if (!fs.existsSync(F.state)) lint(readJson(REVIEW, {}));
+  const review = readJson(REVIEW);
+  if (!review || typeof review !== 'object') die(`review.json is not valid JSON, so nothing was opened: ${jsonError(REVIEW) || 'it must be an object'}\n  ${REVIEW}`);
+  const tg = review.target || {};
+  if (!tg.root && !tg.origin) die('review.json needs target.root (the mockup folder, a path counted from the review folder) or target.origin (the address of the running app). Nothing was opened.');
+  if (tg.root && !fs.existsSync(path.resolve(DIR, tg.root))) die(`target.root does not exist: ${path.resolve(DIR, tg.root)}\n  The path is counted from the review folder ${DIR}. Nothing was opened.`);
+  if (tg.origin) { try { new URL(tg.origin); } catch { die('target.origin is not an address: ' + tg.origin + '. Nothing was opened.'); } }
+  /* круг первый и ещё не показан: с ошибками не открываем, человеку нечего было бы смотреть */
+  if (!fs.existsSync(F.state) || flag('fresh')) {
+    const errors = lint(review, review);
+    if (errors && !flag('force')) { console.log(`NOT_OPENED=${errors}  The review was not opened. Fix the ERROR lines in review.json and run open again; --force opens it as it is.`); process.exit(5); }
+  }
   let info = await alive();
   if (info && flag('fresh')) { await call('stop', { method: 'POST' }); info = null; await new Promise(r => setTimeout(r, 300)); }
   if (flag('fresh')) for (const file of [F.state, F.draft]) fs.rmSync(file, { force: true });
   if (!info) {
-    const child = spawn(process.execPath, [fileURLToPath(import.meta.url), 'serve', REVIEW, '--port', opt('port', '4400')], { detached: true, stdio: 'ignore' });
-    child.unref();
+    /* ошибки сервера при старте видны агенту: они пишутся в server.log рядом с ревью */
+    const log = path.join(DIR, 'server.log'), fd = fs.openSync(log, 'w');
+    const child = spawn(process.execPath, [fileURLToPath(import.meta.url), 'serve', REVIEW, '--port', opt('port', '4400')], { detached: true, stdio: ['ignore', fd, fd] });
+    child.unref(); fs.closeSync(fd);
     for (let i = 0; i < 50 && !(info = await alive()); i++) await new Promise(r => setTimeout(r, 100));
-    if (!info) die('The review server did not start.');
+    if (!info) { let why = ''; try { why = fs.readFileSync(log, 'utf8').trim().split('\n').slice(-6).join('\n'); } catch { /* журнала нет */ } die('The review server did not start.' + (why ? '\n' + why : '') + '\nLog: ' + log); }
   }
   const url = `http://127.0.0.1:${info.port}/__review/`;
   if (!flag('no-browser')) spawn(process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'explorer' : 'xdg-open', [url], { detached: true, stdio: 'ignore' }).unref();
@@ -410,7 +470,8 @@ if (cmd === 'new') {
 } else if (cmd === 'round') {
   const round = readJson(path.resolve(rest[0] || ''));
   if (!round) die('No round file, or it is not JSON: ' + rest[0]);
-  lint(round);
+  const errors = lint(round, readJson(REVIEW, {}));
+  if (errors && !flag('force')) { console.log(`ROUND=NOT_SENT  ${errors} error(s): the round was not sent. Fix the ERROR lines in the round file and send it again; --force sends it as it is.`); process.exit(5); }
   const { status, data } = await call('round', { method: 'POST', body: Object.assign({}, round, flag('amend') ? { amend: true } : {}) });
   if (data?.extra) { console.log(data.extra.markdown); console.log('\nEXTRA_JSON=' + data.extra.file); console.log('ROUND=HOLD  Round not sent: take the follow-up into account and send the round again.'); process.exit(4); }
   if (status !== 200) die(data?.error || 'Round not accepted.');
@@ -461,15 +522,19 @@ function serve() {
   const build = () => Math.max(...fs.readdirSync(APP).map(name => fs.statSync(path.join(APP, name)).mtimeMs));
   /* свои заметки читаются один раз: после обновления сервер перезапускается */
   const ownNotes = localNotes();
-  const view = () => ({ prefs: prefs(), version: VERSION, repo: REPO, update: knownUpdate(), notes: ownNotes.length > 0, build: build(), id: review.id || path.basename(DIR), title: review.title || '', agent: review.agent || '', lang: review.lang || '', entry: target.entry || '', devices: review.devices || null,
+  /* человек сам нажал «Проверить обновления»: итог показывается и при выключенной автопроверке */
+  let asked = false;
+  const shownUpdate = () => (asked ? cachedUpdate() : knownUpdate());
+  /* api: что умеет сервер; панель новее сервера (файлы обновили, сервер ещё прежний) просит его перезапуститься */
+  const view = () => ({ prefs: prefs(), version: VERSION, api: 2, repo: REPO, update: shownUpdate(), notes: ownNotes.length > 0, build: build(), id: review.id || path.basename(DIR), title: review.title || '', agent: review.agent || '', lang: review.lang || '', entry: target.entry || '', devices: review.devices || null,
     round: state.round, rev: current().rev || 0, status: state.status, delivered: current().delivered, brief: current().brief, sent: current().feedback, progress: state.progress,
     previous: state.rounds.length > 1 ? state.rounds[state.rounds.length - 2].feedback : null, draft: readJson(F.draft, null) });
 
   const streams = new Set(), waiters = new Set();
   /* панель обновили на диске: открытые вкладки узнают об этом сразу */
   let poke = null;
-  try { fs.watch(APP, () => { clearTimeout(poke); poke = setTimeout(() => push(), 300); }); } catch { /* без слежения вкладка узнает при следующем событии */ }
-  const event = () => `data: ${JSON.stringify({ build: build(), update: knownUpdate(), round: state.round, rev: current().rev || 0, status: state.status, delivered: current().delivered, progress: state.progress })}\n\n`;
+  try { fs.watch(APP, () => { clearTimeout(poke); poke = setTimeout(() => { if (!codeChanged()) push(); }, 300); }); } catch { /* без слежения вкладка узнает при следующем событии */ }
+  const event = () => `data: ${JSON.stringify({ build: build(), version: VERSION, update: shownUpdate(), round: state.round, rev: current().rev || 0, status: state.status, delivered: current().delivered, progress: state.progress })}\n\n`;
   const push = () => { for (const res of streams) res.write(event()); };
   const delivery = () => { const r = current(); return { feedback: r.feedback, markdown: markdown(review, r), file: path.join(DIR, `feedback-${r.n}.json`) }; };
   /* добавка: человек дослал ответ на пропущенный вопрос или комментарий, пока агент работает над кругом */
@@ -492,13 +557,14 @@ function serve() {
     if (route === 'notes') { const u = cachedUpdate(); return json(res, 200, { version: VERSION, local: ownNotes, next: u ? await remoteNotes(u.latest) : [] }); }
     if (route === 'prefs' && req.method === 'POST') {
       const was = prefs().updates, p = savePrefs(await body(req));
+      if (!p.updates) asked = false;
       /* проверку обновлений включили: спросить GitHub сразу, ответ придёт событием */
       if (p.updates && was === false) checkUpdate().then(push, () => {});
       return json(res, 200, view());
     }
     /* «Проверить обновления» в меню: спросить GitHub сейчас, мимо суточного кэша и выключенной автопроверки */
     if (route === 'check-update' && req.method === 'POST') {
-      try { const u = await checkUpdate(true); push(); return json(res, 200, { ok: true, update: u, version: VERSION }); }
+      try { const u = await checkUpdate(true); asked = true; push(); return json(res, 200, { ok: true, update: u, version: VERSION }); }
       catch (error) { return json(res, 502, { ok: false, error: error.message }); }
     }
     /* «Обновить» в панели: git pull, затем сервер перезапускается на том же порту новой версией; вкладка перезагрузится сама */
@@ -627,11 +693,26 @@ function serve() {
     if (error.code === 'EADDRINUSE' && flag('restart') && tries++ < 50) return setTimeout(() => server.listen(port, '127.0.0.1'), 100);
     if (error.code === 'EADDRINUSE' && port < 4499) server.listen(++port, '127.0.0.1'); else die('Port is busy: ' + error.message);
   });
+  let leaving = false;
   function restart() {
+    if (leaving) return; leaving = true;
     server.close(); for (const res of streams) res.end(); streams.clear();
-    spawn(process.execPath, [fileURLToPath(import.meta.url), 'serve', REVIEW, '--port', String(port), '--restart'], { detached: true, stdio: 'ignore' }).unref();
+    let fd = 'ignore'; try { fd = fs.openSync(path.join(DIR, 'server.log'), 'a'); } catch { /* без журнала */ }
+    spawn(process.execPath, [fileURLToPath(import.meta.url), 'serve', REVIEW, '--port', String(port), '--restart'], { detached: true, stdio: ['ignore', fd, fd] }).unref();
     setTimeout(() => process.exit(0), 50);
   }
+  /* Код навыка на диске сменился (git pull, команда update): сервер сам перезапускается новой версией на том же порту.
+     Всё, что сделал человек, лежит на диске (state.json, draft.json, ответы), вкладка переподключается и перезагружается,
+     ожидание агента (wait) переживает обрыв. Перезапуск только если новый файл дописан и разбирается, иначе старый сервер остаётся. */
+  const diskVersion = () => { try { return (fs.readFileSync(SELF, 'utf8').match(/const VERSION = '([^']+)'/) || [])[1] || VERSION; } catch { return VERSION; } };
+  function codeChanged() {
+    if (leaving || diskVersion() === VERSION) return false;
+    if (spawnSync(process.execPath, ['--check', SELF], { timeout: 15000 }).status !== 0) return false;
+    restart(); return true;
+  }
+  fs.watchFile(SELF, { interval: 3000 }, () => { codeChanged(); });
+  /* после перезапуска новой версией правило в файлах инструкций агентов тоже приводится к ней */
+  if (flag('restart')) refreshRule();
   /* выпуск проверяется при старте и потом раз в сутки, пока сервер жив */
   const look = () => checkUpdate().then(u => { if (u) push(); }, () => {});
   look(); setInterval(look, DAY / 4).unref();
@@ -650,7 +731,7 @@ function markdown(review, round) {
     L.push('', '## Answers to questions');
     for (const q of b.questions) {
       const a = (f.answers || {})[q.id] || {}, rec = q.recommended ?? 0, picked = a.choice == null ? null : q.options[a.choice];
-      L.push(`- ${q.id}. ${q.title}: ` + (picked ? `**${picked.title}**` + (a.choice === rec ? ' (recommended)' : ` (not recommended; recommended was "${q.options[rec]?.title}")`) : 'no answer'));
+      L.push(`- ${q.id}. ${q.title}: ` + (picked ? `**${picked.title}**` + (a.choice === rec ? ' (recommended)' : ` (not recommended; recommended was "${q.options[rec]?.title}")`) : (a.comment || '').trim() ? 'own answer' : `no answer: take your recommendation "${q.options[rec]?.title}" and say so in the next round`));
       if ((a.comment || '').trim()) L.push(`  Comment: ${a.comment.trim()}`);
     }
   }

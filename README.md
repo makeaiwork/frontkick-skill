@@ -52,7 +52,7 @@ Other agents that support Agent Skills (`SKILL.md`): put or link the folder into
 
 ## Updates
 
-Once a day FrontKick asks GitHub whether a newer release is out. When one is, a dot appears on the FrontKick logo, and the view menu shows the new version with **Update** and **What is new**. Update runs `git pull` in the skill folder and restarts the review server on the same address: the tab reloads by itself, your unsent answers stay, and an agent waiting for them keeps waiting. From the terminal: `node ~/frontkick-skill/frontkick.mjs update`.
+Once a day FrontKick asks GitHub whether a newer release is out. When one is, a dot appears on the FrontKick logo, and the view menu shows the new version with **Update** and **What is new**. Update runs `git pull` in the skill folder and restarts the review server on the same address: the tab reloads by itself, your unsent answers and comments stay, and an agent waiting for them keeps waiting. The same happens when the agent runs the update for you: a review server that is running notices the new version and restarts itself. From the terminal: `node ~/frontkick-skill/frontkick.mjs update`.
 
 Update works when the folder is a git clone without local changes; otherwise FrontKick says so and prints the command to run by hand. Only releases count, not every commit. To stop checking, turn off **Check for updates** in the view menu.
 
@@ -91,9 +91,9 @@ The agent runs these commands; you normally need only `install` and `update`.
 | `frontkick.mjs setup --use always\|ask [--scope global\|project] [--root <dir>] [--design html,app,figma]` | Write the "when to open FrontKick" rule into the agents' instruction files |
 | `frontkick.mjs setup --remove` | Take the rule out |
 | `frontkick.mjs new <project root> <id>` | Create the review folder `<root>/.frontkick/<id>/`, kept out of git |
-| `frontkick.mjs open <review.json> [--port N] [--no-browser] [--fresh]` | Start the review server and open the tab |
+| `frontkick.mjs open <review.json> [--port N] [--no-browser] [--fresh] [--force]` | Check the review file, start the review server and open the tab; with errors in the file nothing opens (exit code 5) unless `--force` |
 | `frontkick.mjs wait <review.json> [--timeout sec] [--again]` | Wait for the person to send, print the answers |
-| `frontkick.mjs round <review.json> <round.json> [--amend]` | Next round: the agent's replies, new questions; `--amend` replaces the current round until the person sends it |
+| `frontkick.mjs round <review.json> <round.json> [--amend] [--force]` | Next round: the agent's replies, new questions; `--amend` replaces the current round until the person sends it; a round with errors is not sent unless `--force` |
 | `frontkick.mjs note <review.json> "text"` | A "what I'm doing now" line in the tab |
 | `frontkick.mjs status <review.json>` | Where the review is now |
 | `frontkick.mjs stop <review.json>` | Stop the server |

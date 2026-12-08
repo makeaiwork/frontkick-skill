@@ -6,6 +6,26 @@ GitHub release text is printed from it by `node frontkick.mjs notes <version>`.
 Keep the format: a heading `## <version> — <YYYY-MM-DD>`, then `### en` and `### ru`, then one line
 per change: `- **Title.** One or two sentences.` Plain text only, no links or code. Newest first.
 
+## 0.2.2 — 2026-12-08
+
+### en
+
+- **Updating loses nothing.** After an update the review server restarts itself with the new version, also when the agent ran the update. Your answers, comments and draft stay, and the tab reloads by itself.
+- **An option without a screen stops the review.** A review does not open while an option has no screen, two options share one screen or a page is missing. The agent gets the list and fixes it before you see anything.
+- **A round without questions shows what was done.** The list of changes opens by itself together with the first screen, instead of the page you were on.
+- **Clear reason when a review does not open.** A broken review file or a missing mockup folder is named at once.
+- **Your instruction files are safe.** The agent rule is not rewritten when its markers are damaged, and a file that cannot be written no longer stops a review from opening.
+- **A manual update check keeps its result.** It stays on screen when automatic checks are off.
+
+### ru
+
+- **При обновлении ничего не теряется.** После обновления сервер ревью сам перезапускается новой версией, в том числе когда обновлял агент. Ответы, комментарии и черновик остаются, вкладка перезагружается сама.
+- **Вариант без экрана останавливает ревью.** Ревью не откроется, пока у варианта нет экрана, у двух вариантов экран один или страницы нет. Агент получает список и исправляет его до того, как вы что-то увидите.
+- **Круг без вопросов показывает сделанное.** Список сделанного раскрывается сам вместе с первым экраном, а не остаётся прежняя страница.
+- **Понятная причина, если ревью не открылось.** Битый файл ревью или пропавшая папка макета называются сразу.
+- **Ваши файлы инструкций в безопасности.** Правило для агентов не переписывается, если его маркеры повреждены, а файл, в который нельзя писать, больше не мешает открыть ревью.
+- **Ручная проверка обновлений не теряет итог.** Он остаётся на экране и при выключенной автопроверке.
+
 ## 0.2.1 — 2026-12-08
 
 ### en
