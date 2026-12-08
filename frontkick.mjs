@@ -32,7 +32,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 
-const VERSION = '0.2.3';
+const VERSION = '0.2.4';
 const REPO = 'https://github.com/makeaiwork/frontkick-skill';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';

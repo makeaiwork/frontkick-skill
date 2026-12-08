@@ -496,9 +496,9 @@ button.step[aria-current='true'] { white-space: normal; }
 .pop .chk .i { width: 15px; height: 15px; }
 .pop .chk:hover { background: var(--well); color: var(--fg); }
 .pop .chk[aria-disabled='true'] { cursor: default; }
-.pop .chk.spin .i { animation: fk-spin .8s linear infinite; }
+.pop .chk.busy .i { animation: fk-spin .8s linear infinite; }
 @keyframes fk-spin { to { rotate: 360deg; } }
-@media (prefers-reduced-motion: reduce) { .pop .chk.spin .i { animation-duration: 2.4s; } }
+@media (prefers-reduced-motion: reduce) { .pop .chk.busy .i { animation-duration: 2.4s; } }
 .pop .chk-slot { display: flex; align-items: center; gap: 7px; margin: -2px 2px 8px; padding: 7px 10px; border-radius: 9px; background: var(--well); color: var(--acc-ink); font-size: 12.5px; font-weight: 600; }
 .pop .chk-slot .i { width: 14px; height: 14px; }
 .pop .chk-slot small { margin-left: auto; color: var(--fg3); font-size: 11.5px; font-weight: 400; white-space: nowrap; }

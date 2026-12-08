@@ -6,6 +6,16 @@ GitHub release text is printed from it by `node frontkick.mjs notes <version>`.
 Keep the format: a heading `## <version> — <YYYY-MM-DD>`, then `### en` and `### ru`, then one line
 per change: `- **Title.** One or two sentences.` Plain text only, no links or code. Newest first.
 
+## 0.2.4 — 2026-12-08
+
+### en
+
+- **Only the arrow spins while checking for updates.** The button around it used to spin too, as a square with a border.
+
+### ru
+
+- **При проверке обновлений крутится только стрелка.** Раньше вместе с ней вращалась и сама кнопка: квадрат с рамкой.
+
 ## 0.2.3 — 2026-12-08
 
 ### en
