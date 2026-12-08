@@ -12,6 +12,7 @@
    frontkick.mjs queue <project root> [--open] [--all]                     project reviews waiting for the person or the agent
    frontkick.mjs install                                                    link this folder into the skills folders of Claude Code and Codex
    frontkick.mjs setup --status                                             how FrontKick is set up: SETUP=none or the saved choice
+   frontkick.mjs setup --refresh                                            rewrite the rule in place with the saved choice (after an update)
    frontkick.mjs setup --use always|ask [--scope global|project] [--root <project root>] [--design html,app,figma,other]
                                                                             write the "when to open FrontKick" rule into the agents' instruction files
    frontkick.mjs setup --remove [--scope global|project] [--root <project root>]   take the rule out again
@@ -27,7 +28,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 
-const VERSION = '0.2.0';
+const VERSION = '0.2.1';
 const REPO = 'https://github.com/makeaiwork/frontkick-skill';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
@@ -126,6 +127,7 @@ function ruleBlock(use, design) {
   if (use === 'always') {
     L.push(`- After a noticeable interface change (a mockup, a screen, layout, styles, interface copy) and whenever the person should choose between design options, show it in FrontKick instead of describing it in chat. Follow the frontkick skill: ${SKILL_MD}`);
     L.push('- Skip trifles: a typo, a single margin, a change with no visible result.');
+    L.push('- The mockup shows only product screens, one address per option; questions, pros and cons and the recommendation go only into the FrontKick panel (review.json). When another agent draws the mockup, give it the brief from the skill section "Mockup and panel".');
   } else {
     L.push(`- Open FrontKick only when the person asks for it ("frontkick", "open the review", "show me the design"); otherwise discuss design in chat. Instructions: the frontkick skill, ${SKILL_MD}`);
   }
@@ -148,6 +150,16 @@ function putBlock(file, block) {
   fs.writeFileSync(file, next);
   return true;
 }
+/* правило из прежней версии навыка: переписать по сохранённым ответам там, где оно уже стоит (обновление, open, install) */
+function refreshRule() {
+  const p = prefs();
+  if (!p.use) return;
+  const block = ruleBlock(p.use, p.design || []);
+  for (const [agent, file] of ruleTargets(p.scope || 'global', p.root || '.')) {
+    if (!fs.existsSync(file) || !fs.readFileSync(file, 'utf8').includes(BEGIN)) continue;
+    if (putBlock(file, block)) console.log(`RULE_UPDATED=${file}  ${agent}`);
+  }
+}
 if (cmd === 'install') {
   /* ссылки на эту папку из папок навыков установленных агентов */
   const spots = [['Claude Code', path.join(HOME, '.claude')], ['Codex', path.join(HOME, '.codex')]].filter(([, dir]) => fs.existsSync(dir));
@@ -163,6 +175,7 @@ if (cmd === 'install') {
   }
   const p = prefs();
   if (p.use) {
+    refreshRule();
     console.log(`SETUP=${p.use} scope=${p.scope}${p.scope === 'project' ? ' root=' + p.root : ''} design=${(p.design || []).join(',') || '-'}`);
     console.log(`Agent: this machine was set up before, so no questions now. Tell the person what is set (open FrontKick ${p.use === 'always' ? 'always' : 'only on request'}, ${p.scope === 'project' ? 'in ' + p.root : 'in all projects'}) and that they can change it: ask you to "set up frontkick" (see "Setup" in ${SKILL_MD}).`);
   } else {
@@ -179,6 +192,7 @@ if (cmd === 'setup') {
     for (const [agent, file] of ruleTargets(scope, root)) if (fs.existsSync(file) && fs.readFileSync(file, 'utf8').includes(BEGIN)) console.log(`RULE=${file}  ${agent}`);
     process.exit(0);
   }
+  if (has('refresh')) { refreshRule(); process.exit(0); }
   if (has('remove')) {
     for (const [agent, file] of ruleTargets(scope, root)) if (putBlock(file, '')) console.log(`REMOVED=${file}  ${agent}`);
     delete p.use; delete p.scope; delete p.root; delete p.design;
@@ -208,6 +222,7 @@ if (cmd === 'update') {
   const r = pullUpdate();
   if (!r.ok) die(`UPDATE_FAILED=${r.reason}${r.detail ? '  ' + r.detail : ''}\n` + (r.reason === 'not_git' ? 'This folder is not a git clone: download the release again, or clone ' + REPO
     : r.reason === 'dirty' ? 'This folder has local changes; git pull would mix them in. Commit or drop them, then: ' + r.command : 'Run it by hand to see why: ' + r.command));
+  if (r.version !== r.from) spawnSync(process.execPath, [fileURLToPath(import.meta.url), 'setup', '--refresh'], { stdio: 'inherit' });
   console.log(r.version === r.from ? `UP_TO_DATE=${r.version}` : `UPDATED=${r.from}→${r.version}  Review servers that are running now keep the old version until they restart: stop and open again (answers and draft are kept), or "Update" in the panel.`);
   process.exit(0);
 }
@@ -299,6 +314,7 @@ if (cmd === 'new') {
   if (!flag('no-browser')) spawn(process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'explorer' : 'xdg-open', [url], { detached: true, stdio: 'ignore' }).unref();
   console.log('REVIEW_URL=' + url);
   console.log('Next: frontkick.mjs wait ' + reviewArg + '  (returns when the person presses "Send to agent")');
+  refreshRule();
   if (!prefs().use) console.log('SETUP=none  First run: after this review, ask the person when to open FrontKick (see "Setup" in SKILL.md).');
   const u = knownUpdate();
   if (u) console.log(`UPDATE=${u.latest}  FrontKick ${u.latest} is out (installed ${VERSION}). The panel shows it in the view menu with an Update button; tell the person once, do not update on your own. What is new: ${u.url}`);

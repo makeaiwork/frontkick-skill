@@ -31,7 +31,8 @@ Run it when `install`, `open` or `setup --status` prints `SETUP=none`, and when 
    - `project` writes it into `<root>/AGENTS.md` (Codex, Cursor and other agents that read it), and into `CLAUDE.md` and `GEMINI.md` of the project when they exist (a `CLAUDE.md` that already includes `@AGENTS.md` is skipped).
    - The rule sits between `<!-- frontkick:start -->` and `<!-- frontkick:end -->`, and the rest of each file stays as it was. Running `setup` again replaces the rule; moving it from global to project or back removes it from the old place. Do not edit the rule by hand.
    - The output lists each file (`WROTE=`, `UNCHANGED=`) and prints the rule for agents it does not know: tell the person where it went.
-3. `node FK setup --status` shows the saved choice and where the rule is; `node FK setup --remove` takes the rule out (a file that held only the rule is deleted).
+3. The rule's text comes with FrontKick. After an update `update`, and on every `open` and `install`, the rule is rewritten in place with the saved answers (the output says `RULE_UPDATED=<file>`); `node FK setup --refresh` does it by hand. Files from which the person removed the rule are not touched.
+4. `node FK setup --status` shows the saved choice and where the rule is; `node FK setup --remove` takes the rule out (a file that held only the rule is deleted).
 
 The choice is stored with the other preferences in `~/.config/frontkick/prefs.json`.
 
@@ -44,6 +45,16 @@ The choice is stored with the other preferences in `~/.config/frontkick/prefs.js
 Do not open it for a trifle (a typo, a single margin, renaming a class) or when there is no visible result. If the person chose "Only when I ask" in setup (`SETUP=ask`), open it only when they ask.
 
 Ask as many questions per round as there are decisions that really belong to the person: there is no limit on their number (the tool owner's decision). When there are more than eight questions, give them a `group` by screen or topic.
+
+## Mockup and panel
+
+The mockup and the panel have separate jobs. Keep them apart:
+
+- **The mockup shows only the product screens**, the way the finished product would look. Each option of a screen has its own address (`?v=a`, `?v=b`, `#modal`) and looks like a real screen, with no explanation that it is a mockup.
+- **Everything about the choice goes into `review.json`**: the question, the options, `pro` and `con`, the recommended option first, the `view` of each option. Do not put any of this into the mockup: no comparison cards, no pros-and-cons blocks, no "Recommendation" box, no option switcher, no captions like "Option A" or "Three options".
+- **When another agent draws the mockup** (a subagent, Codex, a design agent), the agent that talks to the person writes `review.json` and opens the review. The drawing agent only builds the screens and returns, in its report, each option's address and its pros and cons as short phrases. Paste this into its brief:
+
+  > Draw only the product screens, the way the finished product would look. Each option gets its own address (for example `?v=a`, `?v=b`, `?v=c`, a parameter for an open dialog). Inside the page: no pros and cons, no recommendation, no option switcher, no captions about the mockup. The options are compared in the FrontKick review panel, which I set up. In your report list each option's address, what it shows, and 2–3 pros and 2–3 cons, one short phrase each.
 
 ## Workflow
 

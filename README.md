@@ -64,7 +64,7 @@ On the first run the agent asks you three questions:
 - **Where this applies:** all your projects, or only this one.
 - **Where your design lives:** HTML mockups in the repository, the running app, Figma. FrontKick reviews HTML, so for Figma the agent builds an HTML mockup of the frame first.
 
-It then writes a short rule into your agents' instruction files: `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md` and `~/.gemini/GEMINI.md` for all projects, or the project's `AGENTS.md` (and `CLAUDE.md` or `GEMINI.md` when present) for one project. The rule sits between `<!-- frontkick:start -->` and `<!-- frontkick:end -->`; the rest of the file is not touched. Ask the agent to set up FrontKick again to change your answers; `frontkick.mjs setup --remove` takes the rule out.
+It then writes a short rule into your agents' instruction files: `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md` and `~/.gemini/GEMINI.md` for all projects, or the project's `AGENTS.md` (and `CLAUDE.md` or `GEMINI.md` when present) for one project. The rule sits between `<!-- frontkick:start -->` and `<!-- frontkick:end -->`; the rest of the file is not touched. Ask the agent to set up FrontKick again to change your answers; `frontkick.mjs setup --remove` takes the rule out. After an update the rule is rewritten in place with your saved answers, so agents always get the current text.
 
 ## Requirements
 
