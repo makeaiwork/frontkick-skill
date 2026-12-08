@@ -41,6 +41,7 @@
     foldr: '<path d="m7 6 6 6-6 6M13 6l6 6-6 6"/>', foldl: '<path d="m17 6-6 6 6 6M11 6l-6 6 6 6"/>',
     eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>',
     check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+    warn: '<path d="M12 4.5 21 19.5H3z"/><path d="M12 10v4M12 17h.01"/>',
     done: '<circle cx="12" cy="12" r="8.5"/><path d="m8.2 12.3 2.6 2.6 5-5.3"/>',
     back: '<path d="M8 8H4V4M4.6 8a8 8 0 1 1-.5 6"/>',
     spark: '<path d="M12 3.5 13.8 10l6.7 2-6.7 2L12 20.5 10.2 14l-6.7-2 6.7-2z"/>',
@@ -755,7 +756,8 @@
     panel.querySelectorAll('textarea').forEach(fit);
     if (keep) { const el = panel.querySelector(`[data-in="${keep.k}"]` + (keep.id ? `[data-id="${CSS.escape(keep.id)}"]` : '')); if (el) { el.focus({ preventScroll: true }); try { el.setSelectionRange(keep.s, keep.e); } catch { /* не поле */ } } }
     rail.innerHTML = `<button type="button" class="grip" aria-label="${t('grip')}" data-tip="${t('grip_tip')}">${I('grip')}</button><button type="button" class="ib" data-act="fold" aria-label="${t('open_panel')}" data-tip="${t('open_panel')}" data-key="\\">${I(UI.side === 'right' ? 'foldl' : 'foldr')}</button><hr>` + toolsHtml() + framesHtml() +
-      `<hr><span class="cnt" aria-label="${t('answered_label')}"><span data-n="q"></span></span><span class="cnt me" aria-label="${t('comments')}">${I('pin')}<span data-n="n"></span></span>`;
+      `<hr><span class="cnt" aria-label="${t('answered_label')}"><span data-n="q"></span></span><span class="cnt me" aria-label="${t('comments')}">${I('pin')}<span data-n="n"></span></span>` +
+      (S && live() ? (v => `<hr><button type="button" class="arr" data-act="send" data-v="${v}" aria-label="${t('v_' + v)}" data-tip="${t('v_' + v)}" data-key="⌘↵">${I(VERDICT_ICON[v])}</button>`)(D.verdict || 'changes') : '');
     thumbs(); drawFacts(); drawSaved(); drawExtra(); layout();
     document.title = t('title_suffix', { title: title() });
   }
@@ -783,8 +785,7 @@
       const back = Object.values(D.reopened).filter(t => (t || '').trim()).length;
       stat.innerHTML = [notes ? tn('comments_n', notes) : '', back ? tn('backs_n', back) : ''].filter(Boolean).join(', ');
     }
-    const arr = panel.querySelector('.arr[data-act="send"]');
-    if (arr) arr.classList.toggle('wait', done < all && (D.verdict || 'changes') === 'changes');
+    for (const arr of document.querySelectorAll('.panel .arr[data-act="send"], .rail .arr[data-act="send"]')) arr.classList.toggle('wait', done < all && (D.verdict || 'changes') === 'changes');
     const rq = rail.querySelector('[data-n="q"]'), rn = rail.querySelector('[data-n="n"]');
     if (rq) rq.textContent = all ? `${done}/${all}` : ''; if (rn) rn.textContent = notes;
   }
@@ -815,7 +816,9 @@
     if (k === 'devices') return menu(b, deviceMenu());
     if (k === 'verdict') return menu(b, [['changes', 'send'], ['approve', 'done'], ['reject', 'back']].map(([v, ic]) =>
       `<button type="button" class="mi" role="menuitemradio" aria-checked="${(D.verdict || 'changes') === v}" data-act="set-verdict" data-v="${v}">${I(ic)}${t('v_' + v)}${I('check', 'check')}</button>`).join('') + (leftN() ? `<hr><button type="button" class="mi" role="menuitem" data-act="accept-send" data-tip="${t('accept_rec_tip')}">${I('spark')}${t('accept_rec')}<small>${leftN()}</small></button>` : ''));
-    if (k === 'send') return send();
+    if (k === 'send') return send(false, b);
+    if (k === 'left-send') { closeMenu(); return send(true); }
+    if (k === 'left-q') { closeMenu(); if (!UI.open) { UI.open = true; keepUI(); draw(); } return nextLeft(); }
     if (k === 'extra') return sendExtra();
     if (k === 'set-verdict') { D.verdict = b.dataset.v; changed(); closeMenu(); return draw(); }
     if (k === 'env') {
@@ -835,6 +838,7 @@
         .catch(() => { setPref(key, !on); toast(t('pros_fail')); });
     }
     if (k === 'update') return update(b);
+    if (k === 'check-upd') return checkUpd();
     if (k === 'copy') { closeMenu(); return copy(); }
     if (k === 'download') { closeMenu(); return download(); }
   }
@@ -880,8 +884,10 @@
   const KEYS = [[['J', 'K'], 'key_list'], [['N'], 'key_next'], [['1', '2', '3'], 'key_pick'], [['C', 'A', 'T'], 'key_tools'], [['F'], 'key_frames'], [['\\'], 'key_fold'], [['⌘', '↵'], 'key_send']];
   function viewMenu() {
     return `<div class="brand"><img src="logo.svg" alt="" width="20" height="20"><b>FrontKick</b>${S.version ? `<small>${esc(S.version)}</small>` : ''}` +
+      `<button type="button" class="chk${chk === 'busy' ? ' spin' : ''}" data-act="check-upd" aria-label="${chk === 'busy' ? t('upd_checking') : t('upd_check_now')}" data-tip="${t('upd_check_now')}"${chk === 'busy' ? ' aria-disabled="true"' : ''}>${I('reload')}</button>` +
       (S.repo ? `<a class="gh-link" href="${esc(S.repo)}" target="_blank" rel="noopener noreferrer">${I('github')}GitHub</a>` : '') + '</div>' +
       (S.update ? `<div class="upd-row"><span class="upd-dot" aria-hidden="true"></span><span class="upd-t"><b>${t('upd_new', { v: esc(S.update.latest) })}</b><a href="${esc(S.update.url)}" target="_blank" rel="noopener noreferrer">${t('upd_notes')}</a></span><button type="button" class="upd-b" data-act="update"${updating ? ' disabled' : ''}>${updating ? t('upd_going') : t('upd_btn')}</button></div>` : '') +
+      (!S.update && (chk === 'latest' || chk === 'error') ? `<div class="chk-slot${chk === 'error' ? ' bad' : ''}" role="status">${I(chk === 'error' ? 'warn' : 'check')}<span>${chk === 'error' ? t('upd_check_fail') : t('upd_latest')}</span>${chk === 'latest' ? `<small>${t('upd_just')}</small>` : ''}</div>` : '') +
       `<h3>${t('side')}</h3>` + seg('side', [['left', t('side_left'), 'left'], ['right', t('side_right'), 'right']], t('side')) +
       `<h3>${t('mode')}</h3>` + seg('mode', [['dock', t('mode_dock_s'), 'beside'], ['float', t('mode_float_s'), 'over']], t('mode')) +
       `<h3>${t('theme')}</h3>` + seg('theme', [['auto', t('theme_auto_s'), 'desktop'], ['light', t('theme_light'), 'sun'], ['dark', t('theme_dark'), 'moon']], t('theme')) + '<hr>' +
@@ -891,6 +897,15 @@
       `<button type="button" class="mi" data-act="copy">${I('copy')}${t('copy_answers')}</button><button type="button" class="mi" data-act="download">${I('download')}${t('download_json')}</button><hr>` +
       `<button type="button" class="mi kd" data-act="keys" aria-expanded="${keysOpen}">${I('kbd')}<span>${t('keys')}</span><span class="kh"><kbd>?</kbd></span>${I('chevr', 'ch')}</button>` +
       (keysOpen ? '<div class="keys">' + KEYS.map(([ks, l]) => `<span>${ks.map(x => `<kbd>${x}</kbd>`).join('')}</span><span>${t(l)}</span>`).join('') + '</div>' : '');
+  }
+  /* проверить обновления сейчас: GitHub без суточного кэша; итог — строкой под шапкой меню (вышла версия — прежняя строка «Обновить») */
+  let chk = null;
+  function checkUpd() {
+    if (chk === 'busy') return;
+    chk = 'busy'; viewMenuAt('[data-act="check-upd"]');
+    fetch(API + 'check-update', { method: 'POST' }).then(r => r.json()).then(r => { if (!r.ok) throw 0; S.update = r.update || null; chk = r.update ? null : 'latest'; })
+      .catch(() => { chk = 'error'; })
+      .finally(() => { draw(); if (!pop.hidden && menuFor === 'menu') viewMenuAt(S.update ? '.upd-b' : '[data-act="check-upd"]'); });
   }
   function viewMenuAt(focus) { const a = panel.querySelector('[data-act="menu"]'); if (!a) return; menu(a, viewMenu(), true); if (focus) pop.querySelector(focus)?.focus(); }
   function deviceMenu() {
@@ -912,7 +927,7 @@
     put(pop, { l: Math.max(8, Math.min(a.right - w, innerWidth - w - 8)), t: y });
     if (!stay) pop.querySelector('button')?.focus();
   }
-  function closeMenu() { if (pop.hidden) return; pop.hidden = true; const b = document.querySelector(`[data-act="${menuFor}"][aria-expanded="true"]`); if (b) { b.setAttribute('aria-expanded', 'false'); b.focus(); } menuFor = null; }
+  function closeMenu() { if (pop.hidden) return; if (menuFor === 'menu' && chk !== 'busy') chk = null; const wasAsk = pop.classList.contains('ask'); pop.classList.remove('ask'); pop.hidden = true; if (wasAsk) (UI.open ? panel : rail).querySelector('.arr[data-act="send"]')?.focus(); const b = document.querySelector(`[data-act="${menuFor}"][aria-expanded="true"]`); if (b) { b.setAttribute('aria-expanded', 'false'); b.focus(); } menuFor = null; }
   document.addEventListener('pointerdown', e => { if (!pop.hidden && !pop.contains(e.target) && !e.target.closest(`[data-act="${menuFor}"]`)) closeMenu(); });
 
   /* ---------- подсказки у значков ---------- */
@@ -959,17 +974,22 @@
 
   /* ---------- отправка и круги ---------- */
   const leftN = () => live() ? Q().filter(q => !answered(q)).length : 0;
-  let sending = false, warned = 0, carried = false;
-  function send() {
+  let sending = false, carried = false;
+  /* вопросы без ответа: не отправлять молча, а спросить всплывашкой у стрелки (в свёрнутой панели — сбоку от неё) */
+  function askLeft(anchor, n) {
+    const a = anchor || (UI.open ? panel : rail).querySelector('.arr[data-act="send"]');
+    if (!a) return;
+    menu(a, `<div class="ask-left" role="alertdialog" aria-labelledby="al-t" aria-describedby="al-s"><b id="al-t">${tn('left_title', n, { all: Q().length })}</b><p id="al-s">${t('left_sub')}</p>` +
+      `<div class="ab"><button type="button" class="b2" data-act="left-q">${t('left_toq')}</button><button type="button" class="b1" data-act="left-send">${t('left_send')}<kbd>↵</kbd></button></div></div>`, true);
+    pop.classList.add('ask'); a.removeAttribute('aria-expanded');
+    const r = a.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
+    if (rail.contains(a)) put(pop, { l: UI.side === 'left' ? r.right + 8 : r.left - w - 8, t: Math.max(8, Math.min(r.top + r.height / 2 - h / 2, innerHeight - h - 8)) });
+    pop.querySelector('[data-act="left-send"]').focus();
+  }
+  function send(force, anchor) {
     if (!S || !live() || sending) return;
     const v = D.verdict || 'changes', n = leftN();
-    /* вопрос без ответа: первое нажатие не отправляет, а показывает его; второе в течение 10 секунд отправляет как есть */
-    if (v === 'changes' && n && Date.now() - warned > 10000) {
-      warned = Date.now();
-      if (!(cur && cur.kind === 'q' && !answered(Q().find(q => q.id === cur.id) || {}))) nextLeft();
-      return toast(tn('unanswered', n), 6000);
-    }
-    warned = 0;
+    if (v === 'changes' && n && !force) return askLeft(anchor && anchor.matches && anchor.matches('.arr') ? anchor : null, n);
     if (v === 'reject' && !D.overall.trim()) { toast(t('reject_need')); return panel.querySelector('[data-in="overall"]')?.focus(); }
     sending = true; clearTimeout(saveT);
     fetch(API + 'submit', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(Object.assign({}, D, { verdict: v, device: deviceText() })) })

@@ -28,7 +28,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 
-const VERSION = '0.2.1';
+const VERSION = '0.2.2';
 const REPO = 'https://github.com/makeaiwork/frontkick-skill';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
@@ -70,6 +70,25 @@ function cachedUpdate() {
   return c && c.latest && newer(c.latest, VERSION) ? { latest: c.latest, url: c.url || REPO + '/releases' } : null;
 }
 const knownUpdate = () => (prefs().updates === false ? null : cachedUpdate());
+/* запасной путь при лимите API: теги репозитория через git ls-remote (у него лимита нет), старший по номеру версии */
+function latestTag(res) {
+  const reset = Number(res.headers.get('x-ratelimit-reset')) * 1000;
+  const limited = 'GitHub API limit reached' + (reset ? ', try after ' + new Date(reset).toTimeString().slice(0, 5) : '');
+  return new Promise((resolve, reject) => {
+    const g = spawn('git', ['ls-remote', '--tags', '--refs', REPO], { stdio: ['ignore', 'pipe', 'ignore'] });
+    let out = '';
+    const timer = setTimeout(() => g.kill(), 10000);
+    g.stdout.on('data', d => { out += d; });
+    g.on('error', () => { clearTimeout(timer); reject(new Error(limited)); });
+    g.on('close', code => {
+      clearTimeout(timer);
+      if (code !== 0) return reject(new Error(limited));
+      const tags = [...out.matchAll(/refs\/tags\/(v?\d+\.\d+\.\d+)\s*$/gm)].map(m => m[1]);
+      const top = tags.reduce((a, t) => (!a || newer(t, a) ? t : a), null);
+      resolve(top ? { tag_name: top, html_url: REPO + '/releases/tag/' + top } : {});
+    });
+  });
+}
 /* спросить GitHub, если кэш старше суток (или force); сбой сети без force молчит и оставляет прежний кэш */
 async function checkUpdate(force) {
   if (prefs().updates === false && !force) return null;
@@ -77,8 +96,10 @@ async function checkUpdate(force) {
   if (force || !c || !(Date.now() - Date.parse(c.checkedAt) < DAY)) {
     try {
       const res = await fetch(LATEST, { headers: { 'user-agent': 'frontkick', accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(5000) });
-      if (!res.ok && res.status !== 404) throw new Error('GitHub answered ' + res.status);
-      const r = res.ok ? await res.json() : {};   /* 404: выпусков ещё нет */
+      let r;
+      if (res.ok || res.status === 404) r = res.ok ? await res.json() : {};   /* 404: выпусков ещё нет */
+      else if (res.status === 403 || res.status === 429) r = await latestTag(res);   /* лимит API без токена: 60 запросов в час с адреса */
+      else throw new Error('GitHub answered ' + res.status);
       fs.mkdirSync(path.dirname(UPDATE_CACHE), { recursive: true });
       writeJson(UPDATE_CACHE, { checkedAt: new Date().toISOString(), latest: String(r.tag_name || '').replace(/^v/, '') || null, url: r.html_url || null });
     } catch (error) { if (force) throw error; }
@@ -256,11 +277,18 @@ function lint(brief) {
   for (const q of brief.questions || []) {
     if ((q.title || '').length > TITLE_MAX) out.push(`question ${q.id}: title is ${q.title.length} chars, one line fits up to ${TITLE_MAX}; move the detail to text`);
     for (const o of q.options || []) if ((o.title || '').length > OPTION_MAX) out.push(`question ${q.id}: option "${o.title.slice(0, 24)}…" is ${o.title.length} chars, one line fits up to ${OPTION_MAX}; move the detail to note`);
+    /* вопрос про видимое: у каждого варианта свой экран и рамка на месте; невизуальный — явно "view": false и пояснение в text */
+    if (q.view === false) {
+      if (!(q.text || '').trim()) out.push(`question ${q.id} is marked "view": false; say in text what it is about and where it shows in the product`);
+      continue;
+    }
+    for (const o of q.options || []) if (!o.view) out.push(`question ${q.id}: option "${(o.title || '').slice(0, 24)}" has no view, so the person cannot see it; draw it in the mockup and give it an address, or mark the question "view": false if it is not visual`);
+    if (!(q.areas || []).length && !(q.options || []).some(o => (o.areas || []).length)) out.push(`question ${q.id} has no areas; outline the place it is about`);
   }
   if (!prefs().pros && (brief.questions || []).some(q => (q.options || []).some(o => (o.pro || []).length || (o.con || []).length)))
     out.push('the person hides pros and cons of options (PROS=off); leave out pro and con, put the key trade-off into note');
   for (const text of out) console.log('WARN ' + text);
-  if (out.length) console.log(`WARN=${out.length}  Fix the file; keeping titles short matters more than keeping the wording.`);
+  if (out.length) console.log(`WARN=${out.length}  Fix the file before the person looks: a short title matters more than the wording, and every visual option needs its own view and outlined area.`);
   if (!prefs().pros) console.log('PROS=off  The person hides pros and cons: write options without pro and con.');
 }
 /* где ревью сейчас, по файлам на диске: сервер для этого не нужен */
@@ -415,6 +443,11 @@ function serve() {
       /* проверку обновлений включили: спросить GitHub сразу, ответ придёт событием */
       if (p.updates && was === false) checkUpdate().then(push, () => {});
       return json(res, 200, view());
+    }
+    /* «Проверить обновления» в меню: спросить GitHub сейчас, мимо суточного кэша и выключенной автопроверки */
+    if (route === 'check-update' && req.method === 'POST') {
+      try { const u = await checkUpdate(true); push(); return json(res, 200, { ok: true, update: u, version: VERSION }); }
+      catch (error) { return json(res, 502, { ok: false, error: error.message }); }
     }
     /* «Обновить» в панели: git pull, затем сервер перезапускается на том же порту новой версией; вкладка перезагрузится сама */
     if (route === 'update' && req.method === 'POST') {

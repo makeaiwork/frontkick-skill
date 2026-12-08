@@ -464,3 +464,33 @@ button.step[aria-current='true'] { white-space: normal; }
 .os-dk i:nth-child(5) { background: #8b5cf6; } .os-dk i:nth-child(6) { background: #0ea5e9; } .os-dk i:nth-child(7) { background: #f97316; }
 .os-dk i:nth-child(8) { background: #64748b; } .os-dk i:last-child { background: #94a3b8; }
 .os-dk b { width: 1px; height: 40px; margin: 0 2px; background: rgba(255, 255, 255, .35); }
+
+/* проверить обновления вручную: круглая стрелка у версии, итог строкой под шапкой меню */
+.pop .chk { flex: none; display: grid; place-items: center; width: 24px; height: 24px; margin-left: -4px; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--fg3); }
+.pop .chk .i { width: 15px; height: 15px; }
+.pop .chk:hover { background: var(--well); color: var(--fg); }
+.pop .chk[aria-disabled='true'] { cursor: default; }
+.pop .chk.spin .i { animation: fk-spin .8s linear infinite; }
+@keyframes fk-spin { to { rotate: 360deg; } }
+@media (prefers-reduced-motion: reduce) { .pop .chk.spin .i { animation-duration: 2.4s; } }
+.pop .chk-slot { display: flex; align-items: center; gap: 7px; margin: -2px 2px 8px; padding: 7px 10px; border-radius: 9px; background: var(--well); color: var(--acc-ink); font-size: 12.5px; font-weight: 600; }
+.pop .chk-slot .i { width: 14px; height: 14px; }
+.pop .chk-slot small { margin-left: auto; color: var(--fg3); font-size: 11.5px; font-weight: 400; white-space: nowrap; }
+.pop .chk-slot.bad { color: var(--bad); }
+
+/* отправка с вопросами без ответа: всплывашка у стрелки */
+.pop.ask { width: 300px; padding: 14px; }
+.pop .ask-left { display: grid; gap: 6px; }
+.pop .ask-left b { font-size: 13.5px; font-weight: 650; }
+.pop .ask-left p { margin: 0 0 8px; color: var(--fg2); font-size: 12.5px; line-height: 18px; }
+.pop .ask-left .ab { display: flex; gap: 8px; justify-content: flex-end; }
+.pop .ask-left .ab button { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 12px; border: 0; border-radius: 8px; font-size: 12.5px; font-weight: 650; }
+.pop .ask-left .b1 { background: var(--acc-btn); color: var(--on-acc); }
+.pop .ask-left .b1:hover { background: var(--acc-btn-h); }
+.pop .ask-left .b1 kbd { font: 600 11px/1 var(--font); opacity: .7; }
+.pop .ask-left .b2 { background: var(--well); color: var(--fg); box-shadow: inset 0 0 0 1px var(--line-2); }
+.pop .ask-left .b2:hover { background: var(--line); }
+.pop .ask-left .ab button:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+
+/* стрелка отправки внизу свёрнутой панели */
+.rail .arr { margin: 1px 0 2px; }
