@@ -291,6 +291,12 @@
   }
   /* из координат страницы макета в координаты этого окна */
   function out(r, pad = 0) { const f = frame.getBoundingClientRect(); return { l: f.left + r.l * scale - pad, t: f.top + r.t * scale - pad, w: (r.r - r.l) * scale + pad * 2, h: (r.b - r.t) * scale + pad * 2 }; }
+  /* номер заметки: снаружи у правого верхнего угла места, чтобы не закрывать то, что комментируют или правят;
+     у правого края макета — над углом */
+  function pinAt(o) {
+    const f = frame.getBoundingClientRect(), right = Math.min(f.right, innerWidth), w = 30;
+    return o.l + o.w + 4 + w <= right ? { l: o.l + o.w + 4, t: o.t - 1 } : { l: Math.max(o.l, o.l + o.w - w), t: o.t - 26 };
+  }
   function put(el, o) { el.style.translate = `${Math.round(o.l)}px ${Math.round(o.t)}px`; if (o.w != null) { el.style.width = Math.round(o.w) + 'px'; el.style.height = Math.round(o.h) + 'px'; } }
   function areasOf(item) {
     return (item.areas || []).map(a => {
@@ -358,19 +364,19 @@
         const o = out(c), on = !picking && cur && (cur.id === n.id || (cur.kind === 'r' && n.old));
         seen[n.id] = 1; k.pin.hidden = false; k.pin.dataset.id = n.id; k.pin.textContent = n.n; k.pin.classList.toggle('cur', !!on);
         k.pin.setAttribute('aria-label', t('note_n', { n: n.n }));
-        put(k.pin, { l: o.l + o.w - 11, t: o.t - 11 });
+        put(k.pin, pinAt(o));
         k.box.hidden = n.kind === 'pin' && !on; k.box.className = (n.kind === 'area' ? 'box' : n.kind === 'text' ? 'edit' : 'hov') + (on ? ' cur' : '');
         if (!k.box.hidden) put(k.box, out(c, n.kind === 'area' ? 0 : 2));
       }
       for (const id in noteEls) if (!seen[id]) { noteEls[id].pin.hidden = true; noteEls[id].box.hidden = true; }
       /* место, к которому человек пишет заметку прямо сейчас: рамка и номер будущей заметки сразу на нём */
       const pr = picking ? pickRect() : null, area = !!(picking && picking.box);
-      const hr = picking ? (area ? null : pr) : hovEl && hovEl.isConnected ? inter(rectOf([hovEl]) || { l: 0, t: 0, r: 0, b: 0 }, clipOf(hovEl)) : null;
+      const hr = picking ? (area ? null : editing ? pickRect(true) : pr) : hovEl && hovEl.isConnected ? inter(rectOf([hovEl]) || { l: 0, t: 0, r: 0, b: 0 }, clipOf(hovEl)) : null;
       hov.hidden = !hr; if (hr) put(hov, out(hr, 2));
       if (area) { drag.hidden = !pr; if (pr) put(drag, out(pr)); } else if (!dragFrom) drag.hidden = true;
       const nr = picking && !(editing && editing.was) ? (editing ? pickRect(true) : pr) : null;
       ghost.hidden = !nr;
-      if (nr) { const o = out(nr); ghost.textContent = nextN(); put(ghost, { l: o.l + o.w - 11, t: o.t - 11 }); }
+      if (nr) { const o = out(nr); ghost.textContent = nextN(); put(ghost, pinAt(o)); }
     } catch { /* фрейм перезагружается */ }
     for (let i = used; i < ringEls.length; i++) ringEls[i].hidden = true;
     if (!composer.hidden) placeComposer();
