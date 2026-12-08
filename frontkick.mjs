@@ -32,7 +32,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 
-const VERSION = '0.2.2';
+const VERSION = '0.2.3';
 const REPO = 'https://github.com/makeaiwork/frontkick-skill';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
@@ -180,6 +180,8 @@ const DESIGN = {
   figma: 'The person designs in Figma; FrontKick reviews HTML, so build an HTML mockup of the frame or open the running app before asking.',
   other: ''
 };
+/* человек теряет вкладку: адрес ревью агент повторяет в каждом ответе, где о нём говорит */
+const LINK_HINT = '  Put this address into your reply to the person as a link, every time you mention the review: they may have lost the tab.';
 function ruleBlock(use, design) {
   const L = [BEGIN, '## Design review: FrontKick', ''];
   if (use === 'always') {
@@ -189,6 +191,7 @@ function ruleBlock(use, design) {
   } else {
     L.push(`- Open FrontKick only when the person asks for it ("frontkick", "open the review", "show me the design"); otherwise discuss design in chat. Instructions: the frontkick skill, ${SKILL_MD}`);
   }
+  L.push('- Every reply that mentions a review (opened, a new round sent, waiting for answers) carries the review address from the line `REVIEW_URL=` as a link: the person may have closed or lost the tab.');
   for (const d of design) if (DESIGN[d]) L.push('- ' + DESIGN[d]);
   L.push(END);
   return L.join('\n');
@@ -324,6 +327,7 @@ async function call(route, { method = 'GET', body, timeout, retry } = {}) {
     die('The review server is not responding (' + error.message + '). Start it again: frontkick.mjs open ' + reviewArg);
   } finally { clearTimeout(timer); }
 }
+const reviewUrl = () => `http://127.0.0.1:${(readJson(F.server) || {}).port}/__review/`;
 async function alive() {
   const info = readJson(F.server);
   if (!info) return null;
@@ -448,7 +452,7 @@ if (cmd === 'new') {
   }
   const url = `http://127.0.0.1:${info.port}/__review/`;
   if (!flag('no-browser')) spawn(process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'explorer' : 'xdg-open', [url], { detached: true, stdio: 'ignore' }).unref();
-  console.log('REVIEW_URL=' + url);
+  console.log('REVIEW_URL=' + url + LINK_HINT);
   console.log('Next: frontkick.mjs wait ' + reviewArg + '  (returns when the person presses "Send to agent")');
   refreshRule();
   if (!prefs().use) console.log('SETUP=none  First run: after this review, ask the person when to open FrontKick (see "Setup" in SKILL.md).');
@@ -476,12 +480,13 @@ if (cmd === 'new') {
   if (data?.extra) { console.log(data.extra.markdown); console.log('\nEXTRA_JSON=' + data.extra.file); console.log('ROUND=HOLD  Round not sent: take the follow-up into account and send the round again.'); process.exit(4); }
   if (status !== 200) die(data?.error || 'Round not accepted.');
   console.log('ROUND=' + data.round + (data.amended ? '  Round amended; the person\'s answers are kept.' : '') + '  The tab has updated. Next: frontkick.mjs wait ' + reviewArg);
+  console.log('REVIEW_URL=' + reviewUrl() + LINK_HINT);
 } else if (cmd === 'note') {
   const { data } = await call('note', { method: 'POST', body: { text: rest[0] || '' } });
   if (data?.extra) { console.log(data.extra.markdown); console.log('\nEXTRA_JSON=' + data.extra.file); }
 } else if (cmd === 'status') {
   const { data } = await call('state');
-  console.log(`round=${data.round} status=${data.status} url=http://127.0.0.1:${readJson(F.server).port}/__review/`);
+  console.log(`round=${data.round} status=${data.status} url=${reviewUrl()}`);
 } else if (cmd === 'stop') {
   if (await alive()) await call('stop', { method: 'POST' });
   console.log('The review server is stopped.');
@@ -735,6 +740,9 @@ function markdown(review, round) {
       if ((a.comment || '').trim()) L.push(`  Comment: ${a.comment.trim()}`);
     }
   }
+  /* комментарии к пунктам сделанного из карточек «Посмотрите»: агент отвечает на них в replies, to — ключ c<номер> */
+  const said = Object.entries(f.changeNotes || {}).filter(([, x]) => x && (x.comment || '').trim());
+  if (said.length) { L.push('', '## Comments on what was done'); for (const [id, x] of said) L.push(`- ${id} (item ${x.item} "${x.title}")${x.view ? ', page `' + x.view + '`' : ''}`, `  Comment: ${x.comment.trim()}`); }
   const back = Object.entries(f.reopened || {}).filter(([, text]) => (text || '').trim());
   if (back.length) { L.push('', '## Replies to the agent and items sent back for rework'); for (const [id, text] of back) L.push(`- ${id}: ${text.trim()}`); }
   if ((f.notes || []).length) {

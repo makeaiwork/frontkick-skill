@@ -147,6 +147,12 @@ body[data-open='false'] .panel { display: none; }
 .agent-h > .i { width: 14px; height: 14px; transition: rotate .15s; }
 .agent-h:hover > .i { color: var(--fg); }
 .agent.folded { padding-bottom: 11px; }
+div.agent-h { cursor: default; }
+/* свёрнутый блок: две строки пояснения и явная кнопка, которая раскрывает список сделанного */
+.agent.folded p.one { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.show-done { display: inline-flex; align-items: center; gap: 7px; height: 28px; margin-top: 9px; padding: 0 11px 0 9px; border: 0; border-radius: 8px; background: var(--card); box-shadow: inset 0 0 0 1px var(--line-2); color: var(--fg); font: 600 12.5px/1 var(--font); }
+.show-done:hover { background: var(--line); }
+.show-done .i { width: 15px; height: 15px; color: var(--fg2); }
 .agent.folded .agent-h > .i { rotate: -90deg; }
 .agent-h b { color: var(--fg); font-weight: 650; }
 .glyph { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 6px; background: var(--fg); color: var(--panel); }
@@ -157,6 +163,10 @@ body[data-open='false'] .panel { display: none; }
 .steps { list-style: none; margin: 8px 0 0; padding: 0; }
 .steps li { position: relative; display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 7px; }
 .steps li + li { margin-top: 1px; }
+/* пункт с экраном: справа кнопка-глаз, та же, что у вариантов вопроса */
+.agent .steps li { grid-template-columns: 16px minmax(0, 1fr) auto; align-items: start; }
+.agent .steps .eye { margin-top: 2px; }
+.agent .steps .eye:hover { background: var(--panel); }
 .steps li::before { content: ''; position: absolute; left: 7.5px; top: 19px; bottom: -8px; width: 1px; background: var(--line-2); }
 .steps li:last-child::before { display: none; }
 .steps .dot { position: relative; top: 9px; justify-self: center; width: 7px; height: 7px; border-radius: 50%; background: var(--panel); box-shadow: 0 0 0 1.5px var(--fg3); }
@@ -200,7 +210,7 @@ button.step[aria-current='true'] { white-space: normal; }
 .mk.n { border-radius: 10px 10px 10px 3px; background: #f59e0b; color: #1c1300; }
 /* в списке номер комментария мягкий, залитый — только у открытого: метка на макете остаётся яркой (выбор владельца 08.12.2026, круг 4) */
 .it:not(.cur) .mk.n:not(.old) { background: var(--me-soft); color: var(--me); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--me-fill) 45%, transparent); }
-.mk.n.old { background: var(--well); color: var(--fg3); box-shadow: inset 0 0 0 1.5px var(--line-2); }
+.mk.n.old, .mk.q.old, .it.cur .mk.q.old { background: var(--well); color: var(--fg3); box-shadow: inset 0 0 0 1.5px var(--line-2); }
 .it-t { margin: 0; overflow: hidden; font-size: 13px; line-height: 18px; font-weight: 550; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .it.cur .it-t { font-weight: 650; -webkit-line-clamp: unset; }
 .it-s { margin: 1px 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg3); font-size: 12px; line-height: 16px; }
@@ -210,6 +220,18 @@ button.step[aria-current='true'] { white-space: normal; }
 .st.own { color: var(--me-fill); }
 .body { grid-column: 1 / -1; display: grid; gap: 8px; margin-top: 11px; min-width: 0; }
 .qq { margin: 0; color: var(--fg2); line-height: 18px; }
+/* карточка «Посмотрите»: пункт сделанного в круге без вопросов */
+.it.see .st.ok .i { width: 14px; height: 14px; }
+.see-nav { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.see-nav .nx { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 9px 0 12px; border: 0; border-radius: 8px; background: var(--acc-btn); color: var(--on-acc); font: 650 12.5px/1 var(--font); }
+.see-nav .nx:hover { background: var(--acc-btn-h); }
+.see-nav .nx .i { width: 14px; height: 14px; }
+.see-nav .cm { flex: none; width: 28px; height: 28px; border-radius: 8px; box-shadow: inset 0 0 0 1px var(--line-2); }
+.see-nav .cm .i { width: 15px; height: 15px; }
+.see-nav .cm[aria-pressed='true'] { background: var(--me-soft); color: var(--me); box-shadow: none; }
+.it-s.own { color: var(--me); }
+.it-s.own .i { color: var(--me-fill); }
+.see-nav small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg3); font-size: 12px; }
 
 .ops { display: grid; gap: 6px; }
 /* вариант: кружок выбора слева, название и пояснения выстроены в одну линию справа от него, как в первой версии */
@@ -239,7 +261,8 @@ button.step[aria-current='true'] { white-space: normal; }
 
 .fld { display: block; width: 100%; min-height: 34px; padding: 7px 10px; border: 0; border-radius: 10px; background: var(--well); box-shadow: inset 0 0 0 1px var(--line); line-height: 18px; resize: none; }
 .fld::placeholder { color: var(--fg3); }
-.fld:focus { outline: none; background: var(--card); box-shadow: inset 0 0 0 1.5px var(--acc); }
+/* рамка поля в фокусе одна и та же в карточке и в поле внизу панели */
+.fld:focus { outline: none; background: var(--card); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--acc) 70%, var(--line-2)); }
 .fld[readonly] { background: none; box-shadow: none; padding-inline: 0; }
 /* поле без своей рамки: текст комментария в карточке и поле внутри подвала */
 .fld.bare { min-height: 22px; padding: 2px 0; border-radius: 0; background: none; box-shadow: none; font-size: 13.5px; line-height: 20px; }

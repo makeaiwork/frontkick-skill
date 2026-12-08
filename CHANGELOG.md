@@ -6,6 +6,22 @@ GitHub release text is printed from it by `node frontkick.mjs notes <version>`.
 Keep the format: a heading `## <version> — <YYYY-MM-DD>`, then `### en` and `### ru`, then one line
 per change: `- **Title.** One or two sentences.` Plain text only, no links or code. Newest first.
 
+## 0.2.3 — 2026-12-08
+
+### en
+
+- **A round without questions is a list to go through.** What the agent did now comes as numbered Take a look cards, like questions. The first card is open with its screen, Next leads to the following one, and a counter shows how many you have seen.
+- **Comment on a change right in its card.** The comment icon next to Next opens a field. The comment goes to the agent with the name of the change, and the agent replies to it in the next round.
+- **What was done is easier to find in a round with questions.** The folded agent card now has a Show changes button, and every change with a screen has an eye button, the same as the options of a question.
+- **The agent always gives the link to the review.** When it opens a review or sends a round, it puts the address into its reply, so a closed or lost tab is one click away.
+
+### ru
+
+- **Круг без вопросов — список, по которому идут.** Сделанное агентом теперь приходит карточками «Посмотрите» с номерами, как вопросы. Первая карточка раскрыта, её экран открыт, «Дальше» ведёт к следующей, счётчик показывает, сколько просмотрено.
+- **Комментарий к пункту прямо в карточке.** Значок комментария рядом с «Дальше» открывает поле. Комментарий уходит агенту с названием пункта, агент отвечает на него в следующем круге.
+- **Сделанное проще найти в круге с вопросами.** У свёрнутой карточки агента появилась кнопка «Показать изменения», а у каждого пункта с экраном — кнопка-глаз, та же, что у вариантов вопроса.
+- **Агент всегда даёт ссылку на ревью.** Когда он открывает ревью или присылает круг, он пишет адрес в ответе: закрытая или потерянная вкладка открывается одним щелчком.
+
 ## 0.2.2 — 2026-12-08
 
 ### en

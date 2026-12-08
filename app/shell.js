@@ -49,7 +49,7 @@
     desktop: '<rect x="3" y="4.5" width="18" height="12" rx="2"/><path d="M8.5 20h7M12 16.5V20"/>',
     tablet: '<rect x="5" y="3" width="14" height="18" rx="2.5"/><path d="M11 17.8h2"/>',
     phone: '<rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M11 17.8h2"/>',
-    chev: '<path d="m6.5 9.5 5.5 5.5 5.5-5.5"/>',
+    chev: '<path d="m6.5 9.5 5.5 5.5 5.5-5.5"/>', fwd: '<path d="m9.5 6.5 5.5 5.5-5.5 5.5"/>',
     trash: '<path d="M5 7h14M10 7V5h4v2M7.2 7l.8 12h8l.8-12M10.2 11v4.5M13.8 11v4.5"/>',
     frames: '<rect x="5" y="6" width="14" height="12" rx="2" stroke-dasharray="3 2.6"/>',
     github: '<path d="M12 3.5a8.5 8.5 0 0 0-2.7 16.6c.4.1.6-.2.6-.4v-1.6c-2.4.5-2.9-1-2.9-1-.4-1-1-1.3-1-1.3-.8-.5.1-.5.1-.5.9.1 1.3.9 1.3.9.8 1.3 2 .9 2.5.7.1-.6.3-.9.6-1.1-1.9-.2-3.9-.9-3.9-4.2 0-.9.3-1.7.9-2.3-.1-.2-.4-1.1.1-2.3 0 0 .7-.2 2.3.9a8 8 0 0 1 4.2 0c1.6-1.1 2.3-.9 2.3-.9.5 1.2.2 2.1.1 2.3.5.6.9 1.4.9 2.3 0 3.3-2 4-3.9 4.2.3.3.6.8.6 1.6v2.4c0 .2.2.5.6.4A8.5 8.5 0 0 0 12 3.5z"/>',
@@ -110,13 +110,23 @@
   let cur = null, tool = 'look', preview = '';   /* выбранная строка, инструмент, вариант «показать» */
   let saved = { st: '', at: '' }, saveT = 0, scale = 1, reopening = '';
   const UI = Object.assign({ side: 'right', mode: 'dock', open: true, device: 'fit', last: { desktop: 'fit', tablet: 'ipad', phone: 'iphone' }, frames: true, theme: 'auto' }, read('frontkick-ui'));
-  function blank() { return { answers: {}, notes: [], reopened: {}, overall: '', verdict: '' }; }
+  function blank() { return { answers: {}, notes: [], reopened: {}, seen: [], changeNotes: {}, overall: '', verdict: '' }; }
   function read(key) { try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return {}; } }
   function keepUI() { try { localStorage.setItem('frontkick-ui', JSON.stringify(UI)); } catch { /* без хранилища настройки живут до закрытия вкладки */ } }
   const live = () => S.status === 'review';
   /* заголовок и имя агента: без них в review.json — слова на языке панели */
   const title = () => S.title || t('review');
   const Q = () => S.brief.questions;
+  /* круг без вопросов: смотреть надо сделанное, поэтому оно идёт карточками «Посмотрите» в главном списке, как вопросы;
+     в круге с вопросами сделанное остаётся списком в карточке агента */
+  const canShow = c => !!(c.view || (c.areas && c.areas.length));
+  const lookMode = () => !Q().length && S.brief.changes.some(canShow);
+  const seenC = i => (D.seen || []).includes(i);
+  /* комментарий к пункту сделанного: ключ c<номер>, агент отвечает на него в replies так же, как на комментарий к месту */
+  const itemNote = i => (((D.changeNotes || {})['c' + (i + 1)] || {}).comment || '');
+  const itemNotesN = () => Object.values(D.changeNotes || {}).filter(x => (x.comment || '').trim()).length;
+  let cmAt = -1;   /* карточка, в которой поле комментария открыто значком */
+  function markSeen(i) { if (!live() || !lookMode() || seenC(i)) return false; (D.seen || (D.seen = [])).push(i); return true; }
   /* ответ на вопрос: выбранный вариант или свой текст в поле «Свой вариант или комментарий» */
   const has = a => !!a && (a.choice != null || !!(a.comment || '').trim());
   /* досылка: пока агент работает, на вопрос, ушедший без ответа, можно ответить; такие ответы копятся в X до кнопки «Дослать агенту» */
@@ -577,7 +587,7 @@
   });
 
   /* ---------- список: что выбрано и куда смотреть ---------- */
-  const oldNote = id => ((S.previous && S.previous.notes) || []).find(n => n.id === id);
+  const oldNote = id => ((S.previous && S.previous.notes) || []).find(n => n.id === id) || ((S.previous && S.previous.changeNotes) || {})[id];
   function curItem() {
     if (!cur || !S) return null;
     if (cur.kind === 'q') return Q().find(q => q.id === cur.id);
@@ -596,7 +606,9 @@
   }
   function go(kind, id, keepScroll) {
     cur = { kind, id }; preview = ''; reopening = '';
+    if (!(kind === 'c' && id === cmAt)) cmAt = -1;
     const item = curItem(); if (!item) { cur = null; return draw(); }
+    if (kind === 'c' && markSeen(id)) changed();
     const moved = show(viewOf(kind, item));
     dirty = true; draw();
     if (!moved && !keepScroll) scrollToCur();
@@ -606,7 +618,7 @@
   const MANY = 1; let onlyLeft = false;   /* переключатель «Без ответа» есть, когда вопросов два и больше */
   const isCurQ = q => !!cur && cur.kind === 'q' && cur.id === q.id;
   const shownQ = () => Q().map((q, i) => [q, i]).filter(([q]) => !onlyLeft || !answered(q) || isCurQ(q));
-  function order() { return [...S.brief.replies.map((_, i) => ['r', i]), ...shownQ().map(([q]) => ['q', q.id]), ...D.notes.map(n => ['n', n.id])]; }
+  function order() { return [...S.brief.replies.map((_, i) => ['r', i]), ...(lookMode() ? S.brief.changes.map((_, i) => ['c', i]) : []), ...shownQ().map(([q]) => ['q', q.id]), ...D.notes.map(n => ['n', n.id])]; }
   function nextLeft() {
     const all = Q(), at = cur && cur.kind === 'q' ? all.findIndex(q => q.id === cur.id) : -1;
     for (let k = 1; k <= all.length; k++) {
@@ -657,6 +669,21 @@
     }
     return h + '</article>';
   }
+  /* пункт сделанного карточкой: номер, название, в открытой — пояснение агента и «Дальше» к следующему пункту */
+  function seeHtml(c, i) {
+    const on = cur && cur.kind === 'c' && cur.id === i, seen = seenC(i), next = S.brief.changes[i + 1];
+    /* поле комментария: открывается значком справа от «Дальше»; с текстом оно видно и без значка, а у закрытой карточки текст стоит строкой под названием */
+    const note = itemNote(i), said = !!note.trim(), field = on && (said || (live() && cmAt === i));
+    let h = `<article class="it see${on ? ' cur' : seen ? ' ok' : live() ? ' todo' : ''}" data-act="go" data-kind="c" data-id="${i}"><span class="mk q">${i + 1}</span><div><h3 class="it-t">${esc(c.title)}</h3>` +
+      (!on && said ? `<p class="it-s own">${I('pin')}${esc(note.trim())}</p>` : '') + `</div><span class="st${seen && !on ? ' ok' : ''}">${seen && !on ? I('check') : ''}</span>`;
+    if (on) {
+      h += '<div class="body">' + (c.note ? `<p class="qq">${esc(c.note)}</p>` : '') +
+        (field ? `<textarea class="fld" rows="1" data-in="cc" data-id="c${i + 1}" placeholder="${t('ph_see')}" aria-label="${t('see_comment')}"${live() ? '' : ' readonly'}>${esc(note)}</textarea>` : '') + '<div class="see-nav">' +
+        (next ? `<button type="button" class="nx" data-act="see-next">${t('see_next')}${I('fwd')}</button><small>${esc(next.title)}</small>` : `<small>${t('see_last')}</small>`) +
+        (live() ? `<span class="grow"></span><button type="button" class="eye cm" data-act="see-cm" aria-pressed="${!!field}" aria-label="${t('see_comment')}" data-tip="${t('see_comment')}">${I('pin')}</button>` : '') + '</div></div>';
+    }
+    return h + '</article>';
+  }
   function noteHtml(n) {
     const on = cur && cur.kind === 'n' && cur.id === n.id, icon = { pin: 'pin', area: 'area', text: 'text' }[n.kind];
     const head = n.kind === 'text' ? n.after : n.comment || (n.kind === 'area' ? t('area') : n.quote);
@@ -675,7 +702,7 @@
   function replyHtml(r, i) {
     const on = cur && cur.kind === 'r' && cur.id === i, old = oldNote(r.to) || {}, kind = REPLY[r.state] || REPLY.done, back = (D.reopened[r.to] || '').trim(), open = on && (reopening === r.to || back);
     const mine = old.kind === 'text' ? `«${old.before}» → «${old.after}»` : old.comment || r.title || r.to;
-    let h = `<article class="it${on ? ' cur' : ''}" data-act="go" data-kind="r" data-id="${i}"><span class="mk n old">${old.n || ''}</span><div><h3 class="it-t">${esc(mine)}</h3>` +
+    let h = `<article class="it${on ? ' cur' : ''}" data-act="go" data-kind="r" data-id="${i}">${old.item ? `<span class="mk q old">${old.item}</span>` : `<span class="mk n old">${old.n || ''}</span>`}<div><h3 class="it-t">${esc(mine)}</h3>` +
       (on ? '' : `<p class="it-s">${I(kind[0])}${esc(t(kind[1]))}${r.text ? ': ' + esc(r.text) : ''}</p>`) + `</div><span class="st${back ? ' own' : r.state === 'done' ? ' ok' : ''}">${I(back ? (r.state === 'question' ? 'pin' : 'back') : r.state === 'done' ? 'check' : 'q')}</span>`;
     if (on) {
       h += `<div class="body"><div class="reply${kind[0] === 'done' ? '' : ' back'}">${I(kind[0])}<span><b>${esc(t(kind[1]))}.</b> ${esc(r.text || '')}</span></div>` +
@@ -712,30 +739,33 @@
       `<button type="button" class="vsel" data-act="verdict" aria-haspopup="menu" aria-expanded="false" aria-label="${t('other_verdict')}">${t('vs_' + v)}${I('chev')}</button>` +
       `<button type="button" class="arr" data-act="send" data-v="${v}" aria-label="${label}" data-tip="${label}" data-key="⌘↵">${I(VERDICT_ICON[v])}</button></div></div></footer>`;
   }
-  let allChanges = false;
   function draw() {
     if (!S) return;
     const b = S.brief, list = panel.querySelector('.list'), top = list ? list.scrollTop : 0, a = document.activeElement;
     /* шаги агента в подвале прокручиваются сами по себе: держим низ, если человек не листал вверх */
     const wk0 = panel.querySelector('.steps.wk'), wkTop = wk0 && wk0.scrollTop + wk0.clientHeight < wk0.scrollHeight - 4 ? wk0.scrollTop : null;
     const keep = a && panel.contains(a) && a.dataset.in ? { k: a.dataset.in, id: a.dataset.id || '', s: a.selectionStart, e: a.selectionEnd } : null;
-    /* длинный список «что сделал» не выталкивает вопросы за край: три строки и «ещё N» */
-    const shownChanges = b.changes.length > 4 && !allChanges && !(cur && cur.kind === 'c' && cur.id >= 3) ? 3 : b.changes.length;
     let h = '<header class="ph"><div class="row"><h1 class="title">' + esc(title()) + '</h1>' +
       (S.round > 1 ? `<span class="round" aria-label="${t('round_n', { n: S.round })}">${I('round')}${S.round}</span>` : '') + '<span class="grow"></span>' +
       `<button type="button" class="ib${S.update ? ' upd' : ''}" data-act="menu" aria-haspopup="menu" aria-expanded="false" aria-label="${S.update ? t('panel_view_upd', { v: esc(S.update.latest) }) : t('panel_view')}" data-tip="${S.update ? t('upd_new', { v: esc(S.update.latest) }) : t('panel_view')}">${I('layout')}</button>` +
       `<button type="button" class="ib" data-act="fold" aria-label="${t('fold_panel')}" data-tip="${t('fold')}" data-key="\\">${I(UI.side === 'right' ? 'foldr' : 'foldl')}</button></div>` +
       `<div class="row">${toolsHtml()}${framesHtml()}<span class="grow"></span>${deviceHtml()}</div></header><div class="list">`;
-    /* блок «что сделано» по умолчанию свёрнут: видна первая строка пояснения агента; раскрытость помнится на этот круг */
-    const folded = UI.agentOpen !== S.id + ':' + S.round, doneN = b.changes.filter(c => c.state === 'done').length;
-    h += `<section class="agent${folded ? ' folded' : ''}"><button type="button" class="agent-h" data-act="agent" aria-expanded="${!folded}" data-tip="${folded ? t('show_done') : t('fold')}"><span class="glyph">${I('spark')}</span><b>${esc(S.agent || t('agent'))}</b>` +
-      `<span>${t('done_head')}${S.round > 1 ? t('done_round', { n: S.round }) : ''}</span><span class="grow"></span>` + (b.changes.length ? `<span class="n" aria-label="${t('done_of', { done: doneN, all: b.changes.length })}">${doneN}/${b.changes.length}</span>` : '') + `${I('chev')}</button>` +
-      (b.summary ? `<p${folded ? ' class="one"' : ''}>${esc(b.summary)}</p>` : '') + (b.changes.length && !folded ? '<ul class="steps">' + b.changes.slice(0, shownChanges).map((c, i) => {
-        const can = c.view || (c.areas && c.areas.length), on = cur && cur.kind === 'c' && cur.id === i;
+    /* Блок «что сделано». В круге с вопросами он свёрнут: две строки пояснения и кнопка «Показать N изменений»; раскрытость помнится на этот круг.
+       В раскрытом у пункта с экраном кнопка-глаз, как у вариантов вопроса. В круге без вопросов пункты уходят в карточки «Посмотрите», здесь остаётся пояснение целиком */
+    const look = lookMode(), folded = !look && b.changes.length > 0 && UI.agentOpen !== S.id + ':' + S.round, doneN = b.changes.filter(c => c.state === 'done').length;
+    const fold = !look && b.changes.length > 0, headIn = `<span class="glyph">${I('spark')}</span><b>${esc(S.agent || t('agent'))}</b>` +
+      `<span>${t('done_head')}${S.round > 1 ? t('done_round', { n: S.round }) : ''}</span><span class="grow"></span>` + (b.changes.length ? `<span class="n" aria-label="${t('done_of', { done: doneN, all: b.changes.length })}">${doneN}/${b.changes.length}</span>` : '');
+    h += `<section class="agent${folded ? ' folded' : ''}">` + (fold ? `<button type="button" class="agent-h" data-act="agent" aria-expanded="${!folded}" data-tip="${folded ? t('show_done') : t('fold')}">${headIn}${I('chev')}</button>` : `<div class="agent-h">${headIn}</div>`) +
+      (b.summary ? `<p${folded ? ' class="one"' : ''}>${esc(b.summary)}</p>` : '') +
+      (folded ? `<button type="button" class="show-done" data-act="agent">${I('eye')}${tn('show_changes', b.changes.length)}</button>` : '') +
+      (fold && !folded ? '<ul class="steps">' + b.changes.map((c, i) => {
+        const can = canShow(c), on = cur && cur.kind === 'c' && cur.id === i;
         const inner = esc(c.title) + (c.note ? `<small>${esc(c.note)}</small>` : '');
-        return `<li class="${c.state === 'done' ? 'done' : ''}"><span class="dot"></span>` + (can ? `<button type="button" class="step" data-act="go" data-kind="c" data-id="${i}" aria-current="${!!on}">${inner}</button>` : `<div class="step">${inner}</div>`) + '</li>';
-      }).join('') + (shownChanges < b.changes.length ? `<li><span class="dot"></span><button type="button" class="step rest" data-act="changes">${t('more_n', { n: b.changes.length - shownChanges })}</button></li>` : '') + '</ul>' : '') + '</section>';
+        return `<li class="${c.state === 'done' ? 'done' : ''}"><span class="dot"></span>` + (can ? `<button type="button" class="step" data-act="go" data-kind="c" data-id="${i}" aria-current="${!!on}">${inner}</button>` +
+          `<button type="button" class="eye" data-act="go" data-kind="c" data-id="${i}" aria-pressed="${!!on}" aria-label="${t('show_in_mockup_x', { title: esc(c.title) })}" data-tip="${t('show_in_mockup')}">${I('eye')}</button>` : `<div class="step">${inner}</div>`) + '</li>';
+      }).join('') + '</ul>' : '') + '</section>';
     if (b.replies.length) h += `<h2 class="gh">${t('your_edits', { n: S.round - 1 })}<span class="n">${b.replies.length}</span></h2>` + b.replies.map(replyHtml).join('');
+    if (look) h += `<h2 class="gh qh">${t('see_head')}<span class="meter"></span></h2>` + b.changes.map(seeHtml).join('');
     if (Q().length) {
       const all = Q(), left = all.filter(q => !answered(q)).length, many = all.length > MANY;
       if (!many || !left) onlyLeft = false;
@@ -777,15 +807,18 @@
   /* счётчики: обновляются и без перерисовки списка, пока человек печатает */
   function drawFacts() {
     const all = Q().length, done = Q().filter(answered).length, notes = D.notes.length;
+    /* полоса у заголовка списка: отвеченные вопросы, а в круге без вопросов — просмотренные пункты сделанного */
+    const look = lookMode(), mAll = look ? S.brief.changes.length : all, mDone = look ? S.brief.changes.filter((_, i) => seenC(i)).length : done;
     const meter = panel.querySelector('.meter');
     if (meter) {
-      meter.innerHTML = !all ? '' : `<span class="bar" aria-hidden="true"><i></i></span><span class="${done === all ? 'ok' : ''}" aria-label="${t('answered_of', { done, all })}">${done}/${all}</span>`;
-      const fill = meter.querySelector('.bar i'); if (fill) fill.style.width = Math.round(done / all * 100) + '%';
+      meter.innerHTML = !mAll ? '' : `<span class="bar" aria-hidden="true"><i></i></span><span class="${mDone === mAll ? 'ok' : ''}" aria-label="${t(look ? 'seen_of' : 'answered_of', { done: mDone, all: mAll })}">${mDone}/${mAll}</span>`;
+      const fill = meter.querySelector('.bar i'); if (fill) fill.style.width = Math.round(mDone / mAll * 100) + '%';
     }
     const stat = panel.querySelector('.stat');
     if (stat) {
       const back = Object.values(D.reopened).filter(t => (t || '').trim()).length;
-      stat.innerHTML = [notes ? tn('comments_n', notes) : '', back ? tn('backs_n', back) : ''].filter(Boolean).join(', ');
+      const said = notes + itemNotesN();
+      stat.innerHTML = [said ? tn('comments_n', said) : '', back ? tn('backs_n', back) : ''].filter(Boolean).join(', ');
     }
     for (const arr of document.querySelectorAll('.panel .arr[data-act="send"], .rail .arr[data-act="send"]')) arr.classList.toggle('wait', done < all && (D.verdict || 'changes') === 'changes');
     const rq = rail.querySelector('[data-n="q"]'), rn = rail.querySelector('[data-n="n"]');
@@ -806,7 +839,8 @@
     if (k === 'peek') { const q = Q().find(x => x.id === b.dataset.q); preview = q.options[+b.dataset.i].view; show(preview); dirty = true; return draw(); }
     if (k === 'accept-send') { for (const q of Q()) if (!answered(q)) D.answers[q.id] = Object.assign(D.answers[q.id] || { comment: '' }, { choice: recOf(q), label: q.options[recOf(q)].title }); D.verdict = 'changes'; changed(); closeMenu(); draw(); return send(); }
     if (k === 'agent') { const key = S.id + ':' + S.round; UI.agentOpen = UI.agentOpen === key ? '' : key; keepUI(); draw(); return panel.querySelector('.agent-h')?.focus({ preventScroll: true }); }
-    if (k === 'changes') { allChanges = true; return draw(); }
+    if (k === 'see-cm') { if (!cur || cur.kind !== 'c') return; cmAt = cmAt === cur.id && !itemNote(cur.id).trim() ? -1 : cur.id; draw(); return panel.querySelector('[data-in="cc"]')?.focus(); }
+    if (k === 'see-next') { const n = cur && cur.kind === 'c' ? cur.id + 1 : 0; return S.brief.changes[n] ? go('c', n) : null; }
     if (k === 'left') { onlyLeft = !onlyLeft; draw(); return panel.querySelector('.sw')?.focus({ preventScroll: true }); }
     if (k === 'del') return removeNote(id);
     if (k === 'reopen') { reopening = id; draw(); return panel.querySelector('[data-in="rc"]')?.focus(); }
@@ -856,6 +890,10 @@
     if (k === 'qc') (D.answers[t.dataset.id] || (D.answers[t.dataset.id] = { choice: null, label: null, comment: '' })).comment = t.value;
     if (k === 'nc') { const n = D.notes.find(x => x.id === t.dataset.id); if (n && mine(n)) n.comment = t.value; }
     if (k === 'rc') D.reopened[t.dataset.id] = t.value;
+    if (k === 'cc') {
+      const i = +t.dataset.id.slice(1) - 1, c = S.brief.changes[i], box = D.changeNotes || (D.changeNotes = {});
+      if (c && t.value.trim()) box[t.dataset.id] = { item: i + 1, title: c.title, view: c.view || '', comment: t.value }; else delete box[t.dataset.id];
+    }
     changed();
   });
 
@@ -1069,10 +1107,10 @@
       }
       if (fresh) {
         const first = Q().find(q => !answered(q)); if (first && !S.brief.replies.length) cur = { kind: 'q', id: first.id };
-        /* круг без вопросов и без ответов агента: смотреть надо сделанное, поэтому список сделанного раскрыт и открыт экран
-           первого пункта, а не прежняя страница. Раскрываем один раз на круг: свернул человек — так и останется */
-        const ci = live() && !Q().length && !S.brief.replies.length ? S.brief.changes.findIndex(c => c.view || (c.areas && c.areas.length)) : -1;
-        if (ci >= 0) { cur = { kind: 'c', id: ci }; const key = S.id + ':' + S.round; if (UI.agentAuto !== key) { UI.agentAuto = UI.agentOpen = key; keepUI(); } }
+        /* круг без вопросов: смотреть надо сделанное, поэтому раскрыта первая карточка «Посмотрите» и открыт её экран,
+           а не прежняя страница; ответы агента на прошлые правки стоят в списке выше */
+        const ci = live() && lookMode() ? S.brief.changes.findIndex(canShow) : -1;
+        if (ci >= 0) { cur = { kind: 'c', id: ci }; markSeen(ci); }
         const start = norm((first && cur && viewOf('q', first)) || (ci >= 0 && S.brief.changes[ci].view) || S.entry);
         if (loc() !== start || frame.src === '') { scrollAfterLoad = true; frame.src = '/' + start; } else fwin().location.reload();
       }
