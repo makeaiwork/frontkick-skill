@@ -319,6 +319,9 @@ button.step[aria-current='true'] { white-space: normal; }
 /* агент работает */
 .work { display: grid; gap: 4px; }
 .work-h { display: flex; align-items: center; gap: 8px; font-weight: 650; }
+.work.lost .work-h { color: var(--me); }
+.work.fin { padding: 0 4px; }
+.work.fin .work-h .i { color: var(--acc); }
 .spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--line-2); border-top-color: var(--acc); animation: spin .9s linear infinite; }
 @keyframes spin { to { rotate: 360deg; } }
 .work .steps { margin: 2px 0 0 -1px; }

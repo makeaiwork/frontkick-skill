@@ -6,6 +6,20 @@ GitHub release text is printed from it by `node frontkick.mjs notes <version>`.
 Keep the format: a heading `## <version> — <YYYY-MM-DD>`, then `### en` and `### ru`, then one line
 per change: `- **Title.** One or two sentences.` Plain text only, no links or code. Newest first.
 
+## 0.2.5 — 2026-12-08
+
+### en
+
+- **A finished review is not locked.** When the agent has finished, the tab says so instead of showing it at work forever, and the field at the bottom stays. What you add goes back to the agent.
+- **You can add something after accepting.** The field stays under the Accepted line too, and what you send reopens the review for the agent.
+- **The tab knows when the review server is gone.** After ten seconds without a connection it says so and tells you to ask the agent to open the review again. When the server is back, the tab returns to normal by itself.
+
+### ru
+
+- **Завершённое ревью не запирается.** Когда агент закончил, вкладка так и пишет, а не показывает вечное «Агент работает», и поле внизу остаётся. То, что вы дописали, снова уходит агенту.
+- **После «Принять» можно дописать.** Поле остаётся и под строкой «Принято»; отправленное возвращает ревью агенту.
+- **Вкладка знает, что сервер ревью пропал.** Через десять секунд без связи она пишет об этом и подсказывает попросить агента открыть ревью снова. Когда сервер возвращается, вкладка сама приходит в обычное состояние.
+
 ## 0.2.4 — 2026-12-08
 
 ### en

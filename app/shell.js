@@ -113,7 +113,9 @@
   function blank() { return { answers: {}, notes: [], reopened: {}, seen: [], changeNotes: {}, overall: '', verdict: '' }; }
   function read(key) { try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return {}; } }
   function keepUI() { try { localStorage.setItem('frontkick-ui', JSON.stringify(UI)); } catch { /* без хранилища настройки живут до закрытия вкладки */ } }
-  const live = () => S.status === 'review';
+  /* связь с сервером ревью: closed — агент закрыл ревью (команда stop), отвечать больше некому; lost — сервер не отвечает дольше десяти секунд */
+  let gone = '';
+  const live = () => S.status === 'review' && gone !== 'closed';
   /* заголовок и имя агента: без них в review.json — слова на языке панели */
   const title = () => S.title || t('review');
   const Q = () => S.brief.questions;
@@ -130,14 +132,16 @@
   /* ответ на вопрос: выбранный вариант или свой текст в поле «Свой вариант или комментарий» */
   const has = a => !!a && (a.choice != null || !!(a.comment || '').trim());
   /* досылка: пока агент работает, на вопрос, ушедший без ответа, можно ответить; такие ответы копятся в X до кнопки «Дослать агенту» */
-  const canAdd = q => S.status === 'working' && !has(D.answers[q.id]);
+  /* круг отправлен: агент работает над ним, закончил или человек его принял; дописать можно во всех трёх случаях */
+  const after = () => S.status === 'working' || S.status === 'approved';
+  const canAdd = q => after() && gone !== 'closed' && !has(D.answers[q.id]);
   const ansOf = q => (canAdd(q) ? X.answers[q.id] : D.answers[q.id]) || {};
   const answered = q => has(ansOf(q));
   const extraKey = () => `frontkick-extra:${S.id}:${S.round}`;
   const keepX = () => { try { localStorage.setItem(extraKey(), JSON.stringify(X)); } catch { /* останется в памяти вкладки */ } };
   const extraN = () => Q().filter(q => canAdd(q) && has(X.answers[q.id])).length;
   /* ставить комментарии можно и в открытом круге, и пока агент работает: новые уйдут досылкой */
-  const canMark = () => S.status === 'review' || S.status === 'working';
+  const canMark = () => (S.status === 'review' || after()) && gone !== 'closed';
   const mine = n => live() || !!n.add;
   const recOf = q => q.recommended == null ? 0 : q.recommended;
   const device = () => DEVICES.find(d => d.id === UI.device) || DEVICES[0];
@@ -721,6 +725,16 @@
   // итог отправки: короткая подпись у выбора, полное название в подсказке стрелки, значок на стрелке
   const VERDICT_ICON = { changes: 'send', approve: 'check', reject: 'back' };
   function footHtml() {
+    /* ревью закрыто агентом: вместо «Агент работает» — итог и подсказка, что вкладка больше не нужна */
+    if (gone === 'closed') return `<footer class="pf"><div class="work"><div class="work-h">${I('done')}${S.status === 'approved' ? t('accepted_at', { time: hhmm((S.sent || {}).sentAt) }) : t('closed_head')}</div><small>${t('closed_sub')}</small></div></footer>`;
+    const lost = gone === 'lost' ? `<div class="work lost"><div class="work-h">${I('warn')}${t('lost_head')}</div><small>${t('lost_sub')}</small></div>` : '';
+    if (lost && after()) return `<footer class="pf">${lost}</footer>`;
+    /* агент закончил или человек принял: кольцо не крутится, но поле остаётся, можно дописать, и ревью снова уйдёт агенту */
+    if (S.status === 'approved' || (S.status === 'working' && S.finished)) {
+      return `<footer class="pf wk"><div class="work fin"><div class="work-h">${I('done')}${S.status === 'approved' ? t('accepted_at', { time: hhmm((S.sent || {}).sentAt) }) : t('agent_done')}</div><small>${t('done_sub')}</small></div>` +
+        `<div class="cmp"><textarea class="fld bare" rows="1" data-in="xt" placeholder="${t('ph_more')}" aria-label="${t('extra_send')}">${esc(X.text)}</textarea>` +
+        `<div class="row"><span class="xn"></span><span class="grow"></span><button type="button" class="arr" data-act="extra" aria-label="${t('extra_send')}" data-tip="${t('extra_send')}" data-key="⌘↵">${I('send')}</button></div></div></footer>`;
+    }
     if (S.status === 'working') {
       const sent = S.sent || {};
       /* шаги агента над полем: последний — то, что идёт сейчас; досланное — своими строками */
@@ -732,9 +746,8 @@
         '<svg class="orbit" viewBox="0 0 34 34" aria-hidden="true"><circle class="track" cx="17" cy="17" r="15.5"/><circle class="run" cx="17" cy="17" r="15.5" pathLength="100"/></svg>' +
         `<button type="button" class="arr" data-act="extra" aria-label="${t('extra_send')}" data-tip="${t('extra_send')}" data-key="⌘↵">${I('send')}</button></span></div></div></footer>`;
     }
-    if (S.status === 'approved') return `<footer class="pf"><div class="work"><div class="work-h">${I('done')}${t('accepted_at', { time: hhmm((S.sent || {}).sentAt) })}</div></div></footer>`;
     const v = D.verdict || 'changes', label = t('v_' + v);
-    return `<footer class="pf"><div class="cmp"><textarea class="fld bare" rows="1" data-in="overall" placeholder="${t('ph_overall')}" aria-label="${t('overall_comment')}">${esc(D.overall)}</textarea>` +
+    return `<footer class="pf">${lost}<div class="cmp"><textarea class="fld bare" rows="1" data-in="overall" placeholder="${t('ph_overall')}" aria-label="${t('overall_comment')}">${esc(D.overall)}</textarea>` +
       `<div class="row"><span class="stat"></span><span class="saved" role="status"></span><span class="grow"></span>` +
       `<button type="button" class="vsel" data-act="verdict" aria-haspopup="menu" aria-expanded="false" aria-label="${t('other_verdict')}">${t('vs_' + v)}${I('chev')}</button>` +
       `<button type="button" class="arr" data-act="send" data-v="${v}" aria-label="${label}" data-tip="${label}" data-key="⌘↵">${I(VERDICT_ICON[v])}</button></div></div></footer>`;
@@ -1023,7 +1036,7 @@
       if (e.key === 'Tab') { const f = [...wn.querySelectorAll('a[href], button:not(:disabled)')], i = f.indexOf(document.activeElement); e.preventDefault(); f[(i + (e.shiftKey ? -1 : 1) + f.length) % f.length].focus(); }
       return;
     }
-    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !composer.contains(t)) { e.preventDefault(); return S && S.status === 'working' ? sendExtra() : send(); }
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !composer.contains(t)) { e.preventDefault(); return S && after() ? sendExtra() : send(); }
     if (e.key === 'Escape') {
       if (!pop.hidden) { e.preventDefault(); return closeMenu(); }
       if (!composer.hidden) { e.preventDefault(); return closeComposer(); }
@@ -1075,7 +1088,7 @@
       .finally(() => { sending = false; });
   }
   function sendExtra() {
-    if (!S || S.status !== 'working' || sending) return;
+    if (!S || !after() || gone || sending) return;
     const answers = {}; for (const q of Q()) if (canAdd(q) && has(X.answers[q.id])) answers[q.id] = X.answers[q.id];
     const notes = D.notes.filter(n => n.add).map(n => { const c = Object.assign({}, n); delete c.add; return c; });
     if (!Object.keys(answers).length && !notes.length && !X.text.trim()) return toast(t('nothing_extra'));
@@ -1092,8 +1105,8 @@
       S = state;
       const lang = pickLang(state.lang || navigator.language); LOCALE = state.lang || navigator.language;
       if (lang !== LANG) { LANG = lang; staticText(); }
-      if (fresh) X = Object.assign({ answers: {}, notes: [], text: '' }, state.status === 'working' ? read(extraKey()) : null);
-      if (!live()) { D = Object.assign(blank(), state.sent || {}); if (state.status === 'working') { const sentIds = new Set(D.notes.map(n => n.id)); D.notes = [...D.notes, ...X.notes.filter(n => !sentIds.has(n.id))]; } }
+      if (fresh) X = Object.assign({ answers: {}, notes: [], text: '' }, after() ? read(extraKey()) : null);
+      if (!live()) { D = Object.assign(blank(), state.sent || {}); if (after()) { const sentIds = new Set(D.notes.map(n => n.id)); D.notes = [...D.notes, ...X.notes.filter(n => !sentIds.has(n.id))]; } }
       else if (fresh) {
         D = Object.assign(blank(), state.draft || read(draftKey())); cur = null;
         /* недосланное из прошлого круга не теряется: комментарии и текст переезжают в новый черновик */
@@ -1150,10 +1163,19 @@
     }, () => {});
   }
   setInterval(refresh, 1500);
+  let es = null, lostT = 0;
+  /* сервер вернулся (агент открыл ревью снова, компьютер проснулся): состояние перечитывается, черновик остаётся */
+  function back() { clearTimeout(lostT); lostT = 0; if (gone !== 'lost') return; gone = ''; if (es.readyState === 2) listen(); load(); }
+  function probe() { if (gone !== 'lost') return; fetch(API + 'ping', { cache: 'no-store' }).then(r => { if (!r.ok) throw 0; back(); }).catch(() => setTimeout(probe, 3000)); }
   function listen() {
-    const es = new EventSource(API + 'events');
+    es = new EventSource(API + 'events');
+    es.onopen = back;
+    /* обрыв: перезапуск после обновления длится пару секунд, поэтому «нет связи» показываем только через десять */
+    es.onerror = () => { if (gone || lostT) return; lostT = setTimeout(() => { lostT = 0; if (gone || updating || es.readyState === 1) return; gone = 'lost'; draw(); probe(); }, 10000); };
     es.onmessage = e => {
       const m = JSON.parse(e.data); if (!S) return;
+      if (m.closed) { gone = 'closed'; clearTimeout(lostT); lostT = 0; es.close(); closeMenu(); if (tool !== 'look') setTool('look'); return draw(); }
+      if (gone === 'lost') back();
       if (updating) return;
       /* сервер перезапустился новой версией (обновление навыка): вкладка перезагружается и после этого скажет, до какой версии обновилась */
       if (m.version && S.version && m.version !== S.version) { try { sessionStorage.setItem('frontkick-updated', m.version); sessionStorage.setItem('frontkick-updated-from', S.version); } catch { /* без сообщения */ } stale = true; return refresh(); }
@@ -1161,7 +1183,7 @@
       if (JSON.stringify(m.update || null) !== JSON.stringify(S.update || null)) { S.update = m.update || null; draw(); if (!pop.hidden && menuFor === 'menu') viewMenuAt(); }
       if (m.round !== S.round) return load().then(() => toast(t('round_back', { n: S.round })));
       if ((m.rev || 0) !== (S.rev || 0)) return load().then(() => toast(t('round_amended'), 4000));
-      if (m.status !== S.status || m.delivered !== S.delivered || m.progress.length !== S.progress.length) { S.status = m.status; S.delivered = m.delivered; S.progress = m.progress; draw(); }
+      if (m.status !== S.status || m.delivered !== S.delivered || !!m.finished !== !!S.finished || m.progress.length !== S.progress.length) { S.status = m.status; S.delivered = m.delivered; S.finished = !!m.finished; S.progress = m.progress; draw(); }
     };
   }
   function answersText() {

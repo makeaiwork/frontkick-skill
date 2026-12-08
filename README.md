@@ -98,7 +98,7 @@ The agent runs these commands; you normally need only `install` and `update`.
 | `frontkick.mjs round <review.json> <round.json> [--amend] [--force]` | Next round: the agent's replies, new questions; `--amend` replaces the current round until the person sends it; a round with errors is not sent unless `--force` |
 | `frontkick.mjs note <review.json> "text"` | A "what I'm doing now" line in the tab |
 | `frontkick.mjs status <review.json>` | Where the review is now |
-| `frontkick.mjs stop <review.json>` | Stop the server |
+| `frontkick.mjs stop <review.json> [--now]` | The agent has finished: the tab stays usable, the server stops when the tab is closed; `--now` stops it at once |
 | `frontkick.mjs queue <project root> [--open] [--all]` | Project reviews waiting for the person or the agent |
 | `frontkick.mjs update [--check]` | Update the folder to the latest release (`git pull`); `--check` only asks whether one is out |
 | `frontkick.mjs notes [version] [--lang ru]` | Print "what is new" of a version from `CHANGELOG.md`: the text of the GitHub release |

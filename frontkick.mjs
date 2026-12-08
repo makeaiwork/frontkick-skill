@@ -10,7 +10,8 @@
                                                                             --amend replaces the current round until the person sends it
    frontkick.mjs note  <review.json> "text"                                a "what I'm doing now" line in the tab
    frontkick.mjs status <review.json>                                      where the review is now
-   frontkick.mjs stop  <review.json>                                       stop the server
+   frontkick.mjs stop  <review.json> [--now]                               the agent has finished: the tab stays usable, the server stops
+                                                                           when the tab is closed; --now stops it at once
    frontkick.mjs queue <project root> [--open] [--all]                     project reviews waiting for the person or the agent
    frontkick.mjs install                                                    link this folder into the skills folders of Claude Code and Codex
    frontkick.mjs setup --status                                             how FrontKick is set up: SETUP=none or the saved choice
@@ -32,7 +33,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 
-const VERSION = '0.2.4';
+const VERSION = '0.2.5';
 const REPO = 'https://github.com/makeaiwork/frontkick-skill';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
@@ -396,7 +397,9 @@ function stage(dir) {
   const st = readJson(path.join(dir, 'state.json'));
   if (!st) return { key: 'human', round: 1, text: 'waiting for the person, not opened yet' };
   const r = st.rounds[st.rounds.length - 1];
+  if ((r.extras || []).some(x => !x.delivered)) return { key: 'answers', round: st.round, text: 'the person sent more, the agent has not picked it up: ' + path.join(dir, `feedback-${r.n}.md`) };
   if (st.status === 'approved') return { key: 'done', round: st.round, text: 'accepted' };
+  if (st.finished && st.status === 'working') return { key: 'done', round: st.round, text: 'finished by the agent' };
   if (st.status === 'review') return { key: 'human', round: st.round, text: 'waiting for the person' };
   return r.delivered ? { key: 'agent', round: st.round, text: 'answers are with the agent, work in progress' }
     : { key: 'answers', round: st.round, text: 'answers are in, the agent has not picked them up: ' + path.join(dir, `feedback-${r.n}.md`) };
@@ -440,7 +443,7 @@ if (cmd === 'new') {
     if (errors && !flag('force')) { console.log(`NOT_OPENED=${errors}  The review was not opened. Fix the ERROR lines in review.json and run open again; --force opens it as it is.`); process.exit(5); }
   }
   let info = await alive();
-  if (info && flag('fresh')) { await call('stop', { method: 'POST' }); info = null; await new Promise(r => setTimeout(r, 300)); }
+  if (info && flag('fresh')) { await call('stop', { method: 'POST', body: { now: true } }); info = null; await new Promise(r => setTimeout(r, 300)); }
   if (flag('fresh')) for (const file of [F.state, F.draft]) fs.rmSync(file, { force: true });
   if (!info) {
     /* ошибки сервера при старте видны агенту: они пишутся в server.log рядом с ревью */
@@ -470,6 +473,7 @@ if (cmd === 'new') {
     down = 0;
     if (status === 200 && data?.feedback) { console.log(data.markdown); console.log('\nFEEDBACK_JSON=' + data.file); process.exit(0); }
     if (status === 200 && data?.extra) { console.log(data.markdown); console.log('\nEXTRA_JSON=' + data.file); process.exit(0); }
+    if (status === 200 && data?.closed) { console.log('REVIEW=CLOSED  The review is finished and the person closed the tab: nothing more came. To continue it later: frontkick.mjs open ' + reviewArg); process.exit(0); }
   }
 } else if (cmd === 'round') {
   const round = readJson(path.resolve(rest[0] || ''));
@@ -488,8 +492,10 @@ if (cmd === 'new') {
   const { data } = await call('state');
   console.log(`round=${data.round} status=${data.status} url=${reviewUrl()}`);
 } else if (cmd === 'stop') {
-  if (await alive()) await call('stop', { method: 'POST' });
-  console.log('The review server is stopped.');
+  /* stop — агент закончил: вкладка остаётся рабочей, человек может дописать; сервер уходит сам, когда вкладку закроют. stop --now гасит сервер сразу */
+  const up = await alive(), { data } = up ? await call('stop', { method: 'POST', body: { now: flag('now') } }) : { data: null };
+  console.log(data?.open ? 'REVIEW=FINISHED  The tab shows that you have finished and stays usable: the person can still write to you. Keep wait running, it returns if they do. The server stops by itself when they close the tab; stop --now stops it at once.'
+    : 'The review server is stopped.');
 } else if (cmd === 'serve') {
   serve();
 } else die('Unknown command: ' + cmd, 2);
@@ -502,11 +508,11 @@ function serve() {
      Заголовок и имя агента без значения в review.json подставляет сама панель на своём языке. */
   const MSG = {
     ru: { foreign: 'чужой источник', method: 'метод', route: 'нет такого маршрута', big: 'слишком большое тело',
-      sent: 'Этот круг уже отправлен.', extraClosed: 'Дослать можно, только пока агент работает над кругом.',
+      sent: 'Этот круг уже отправлен.', extraClosed: 'Дописать можно после того, как круг отправлен.',
       extraEmpty: 'Нечего досылать: поставьте комментарий, ответьте на вопрос без ответа или напишите текст.',
       forbidden: 'нельзя', noFile: 'Нет файла: {file}', noApp: 'Приложение не отвечает на {origin}: {error}' },
     en: { foreign: 'foreign origin', method: 'method not allowed', route: 'no such route', big: 'request body is too large',
-      sent: 'This round has already been sent.', extraClosed: 'You can send more only while the agent is working on the round.',
+      sent: 'This round has already been sent.', extraClosed: 'You can add more after the round is sent.',
       extraEmpty: 'Nothing to send: add a comment, answer an unanswered question or write some text.',
       forbidden: 'forbidden', noFile: 'File not found: {file}', noApp: 'The app is not responding at {origin}: {error}' }
   };
@@ -531,16 +537,25 @@ function serve() {
   let asked = false;
   const shownUpdate = () => (asked ? cachedUpdate() : knownUpdate());
   /* api: что умеет сервер; панель новее сервера (файлы обновили, сервер ещё прежний) просит его перезапуститься */
+  /* ответы у агента: круг забран и нет досланного, которое он ещё не видел */
+  const got = () => !!current().delivered && !pending().length;
   const view = () => ({ prefs: prefs(), version: VERSION, api: 2, repo: REPO, update: shownUpdate(), notes: ownNotes.length > 0, build: build(), id: review.id || path.basename(DIR), title: review.title || '', agent: review.agent || '', lang: review.lang || '', entry: target.entry || '', devices: review.devices || null,
-    round: state.round, rev: current().rev || 0, status: state.status, delivered: current().delivered, brief: current().brief, sent: current().feedback, progress: state.progress,
+    round: state.round, rev: current().rev || 0, status: state.status, finished: !!state.finished, delivered: got(), brief: current().brief, sent: current().feedback, progress: state.progress,
     previous: state.rounds.length > 1 ? state.rounds[state.rounds.length - 2].feedback : null, draft: readJson(F.draft, null) });
 
   const streams = new Set(), waiters = new Set();
   /* панель обновили на диске: открытые вкладки узнают об этом сразу */
   let poke = null;
   try { fs.watch(APP, () => { clearTimeout(poke); poke = setTimeout(() => { if (!codeChanged()) push(); }, 300); }); } catch { /* без слежения вкладка узнает при следующем событии */ }
-  const event = () => `data: ${JSON.stringify({ build: build(), version: VERSION, update: shownUpdate(), round: state.round, rev: current().rev || 0, status: state.status, delivered: current().delivered, progress: state.progress })}\n\n`;
+  /* агент закрыл ревью командой stop: вкладка узнаёт об этом последним событием и перестаёт показывать, что агент работает */
+  let closing = false;
+  const event = () => `data: ${JSON.stringify({ build: build(), version: VERSION, update: shownUpdate(), closed: closing, round: state.round, rev: current().rev || 0, status: state.status, finished: !!state.finished, delivered: got(), progress: state.progress })}\n\n`;
   const push = () => { for (const res of streams) res.write(event()); };
+  /* Агент закончил (stop): сервер живёт, пока открыта вкладка, чтобы человек мог дописать. Вкладку закрыли — через минуту
+     (перезагрузка страницы и сон компьютера в неё укладываются) сервер уходит сам и отпускает ожидающий wait */
+  let byeT = 0;
+  const bye = () => { for (const w of waiters) json(w.res, 200, { closed: true }); waiters.clear(); fs.rmSync(F.server, { force: true }); setTimeout(() => process.exit(0), 250); };
+  const maybeBye = () => { clearTimeout(byeT); if (state.finished && !streams.size) byeT = setTimeout(() => { if (state.finished && !streams.size) bye(); }, 60000); };
   const delivery = () => { const r = current(); return { feedback: r.feedback, markdown: markdown(review, r), file: path.join(DIR, `feedback-${r.n}.json`) }; };
   /* добавка: человек дослал ответ на пропущенный вопрос или комментарий, пока агент работает над кругом */
   const pending = () => (current().extras || []).filter(x => !x.delivered);
@@ -581,7 +596,7 @@ function serve() {
     }
     if (route === 'events') {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
-      res.write('retry: 1500\n\n' + event()); streams.add(res); req.on('close', () => streams.delete(res)); return;
+      res.write('retry: 1500\n\n' + event()); streams.add(res); clearTimeout(byeT); req.on('close', () => { streams.delete(res); maybeBye(); }); return;
     }
     if (route === 'wait') {
       const r = current();
@@ -598,7 +613,7 @@ function serve() {
       if (state.status !== 'review') return json(res, 409, { error: say('sent') });
       const r = current();
       r.feedback = { ...data, round: r.n, sentAt: new Date().toISOString() };
-      state.status = data.verdict === 'approve' ? 'approved' : 'working'; state.progress = [];
+      state.status = data.verdict === 'approve' ? 'approved' : 'working'; state.progress = []; state.finished = false;
       writeJson(path.join(DIR, `feedback-${r.n}.json`), r.feedback);
       fs.writeFileSync(path.join(DIR, `feedback-${r.n}.md`), markdown(review, r));
       fs.rmSync(F.draft, { force: true });
@@ -607,7 +622,7 @@ function serve() {
       return json(res, 200, { ok: true, delivered: r.delivered });
     }
     if (route === 'extra') {
-      if (state.status !== 'working') return json(res, 409, { error: say('extraClosed') });
+      if (state.status !== 'working' && state.status !== 'approved') return json(res, 409, { error: say('extraClosed') });
       const r = current(), f = r.feedback, has = a => !!a && (a.choice != null || !!String(a.comment || '').trim()), answers = {};
       for (const q of r.brief.questions) {
         const a = (data.answers || {})[q.id]; if (!has(a) || has((f.answers || {})[q.id])) continue;
@@ -619,6 +634,8 @@ function serve() {
       const taken = new Set((f.notes || []).map(n => n.id));
       const notes = (Array.isArray(data.notes) ? data.notes : []).filter(n => n && typeof n === 'object' && typeof n.id === 'string' && !taken.has(n.id) && taken.add(n.id)).slice(0, 200);
       if (!Object.keys(answers).length && !notes.length && !text) return json(res, 400, { error: say('extraEmpty') });
+      /* дописали после «Принять» или после того, как агент закончил: ревью снова ждёт агента */
+      if (state.status === 'approved' || state.finished) { state.status = 'working'; state.finished = false; state.progress = []; }
       const x = { n: (r.extras || []).length + 1, at: new Date().toISOString(), answers, notes, text, delivered: false };
       r.extras = [...(r.extras || []), x];
       f.answers = { ...(f.answers || {}), ...answers };
@@ -627,9 +644,9 @@ function serve() {
       writeJson(path.join(DIR, `feedback-${r.n}.json`), f);
       writeJson(path.join(DIR, `feedback-${r.n}-extra-${x.n}.json`), { round: r.n, n: x.n, at: x.at, answers, notes, text });
       fs.writeFileSync(path.join(DIR, `feedback-${r.n}.md`), markdown(review, r));
-      const got = waiters.size > 0;
-      if (got) { const d = extraDelivery(); for (const w of waiters) json(w.res, 200, d); waiters.clear(); } else save();
-      return json(res, 200, { ok: true, delivered: got });
+      const taken2 = waiters.size > 0;
+      if (taken2) { const d = extraDelivery(); for (const w of waiters) json(w.res, 200, d); waiters.clear(); } else save();
+      return json(res, 200, { ok: true, delivered: taken2 });
     }
     if (route === 'round') {
       /* дополнить круг, который человек ещё смотрит: новые вопросы и ответы приходят без нового круга, черновик человека цел */
@@ -640,13 +657,18 @@ function serve() {
       }
       if (!current().feedback) return json(res, 409, { error: 'The person has not sent answers to the current round yet.' });
       if (pending().length) return json(res, 409, { error: 'The person sent more answers after submitting. Take them into account and send the round again.', extra: extraDelivery() });
-      state.round += 1; state.status = 'review'; state.progress = [];
+      state.round += 1; state.status = 'review'; state.progress = []; state.finished = false;
       state.rounds.push({ n: state.round, at: new Date().toISOString(), brief: brief(data), feedback: null, delivered: false });
       save();
       return json(res, 200, { round: state.round });
     }
     if (route === 'note') { if (data.text) state.progress.push({ text: String(data.text).slice(0, 200), at: new Date().toISOString() }); save(); return json(res, 200, { ok: true, extra: pending().length ? extraDelivery() : null }); }
-    if (route === 'stop') { json(res, 200, { ok: true }); fs.rmSync(F.server, { force: true }); setTimeout(() => process.exit(0), 50); return; }
+    if (route === 'stop') {
+      /* вкладка открыта: агент закончил, но ревью не запирается, человек может дописать; без вкладки и с --now сервер уходит сразу */
+      if (!data.now && streams.size) { state.finished = true; save(); return json(res, 200, { ok: true, open: true }); }
+      if (!data.now) { state.finished = true; writeJson(F.state, state); }
+      closing = true; push(); json(res, 200, { ok: true }); return bye();
+    }
     json(res, 404, { error: say('route') });
   }
 
@@ -723,6 +745,7 @@ function serve() {
   look(); setInterval(look, DAY / 4).unref();
   server.on('listening', () => { writeJson(F.server, { port, pid: process.pid, review: REVIEW }); writeJson(F.state, state); });
   server.listen(port, '127.0.0.1');
+  maybeBye();
 }
 
 /* Ответы человека одним текстом: его читает агент после wait */
