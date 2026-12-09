@@ -6,6 +6,16 @@ GitHub release text is printed from it by `node frontkick.mjs notes <version>`.
 Keep the format: a heading `## <version> — <YYYY-MM-DD>`, then `### en` and `### ru`, then one line
 per change: `- **Title.** One or two sentences.` Plain text only, no links or code. Newest first.
 
+## 0.2.9 — 2026-12-09
+
+### en
+
+- **Two-digit numbers have room.** In the panel's lists a number of 10 or more used to press against the edges of its badge. Now the badge stretches to fit the number. When Comments or Questions has such a number, the numbers 1–9 take the same width, and the text of the rows stays aligned.
+
+### ru
+
+- **Двузначным номерам хватает места.** В списках панели номер 10 и больше упирался в края своего значка. Теперь значок растягивается под число. Если в «Комментариях» или «Вопросах» есть такой номер, номера 1–9 становятся той же ширины, и текст строк стоит ровно, один под другим.
+
 ## 0.2.8 — 2026-12-09
 
 ### en

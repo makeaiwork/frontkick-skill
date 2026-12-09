@@ -202,12 +202,15 @@ button.step[aria-current='true'] { white-space: normal; }
 .it.open { margin: 10px 8px; padding: 10px 10px 12px; border-radius: 12px; background: var(--card); box-shadow: var(--sh-card); }
 .it.open:hover, .it.todo.open, .it.todo.open:hover { background: var(--card); }
 .it.open .it-t { -webkit-line-clamp: unset; }
-.mk { display: grid; place-items: center; min-width: 20px; height: 20px; margin-top: -1px; font: 700 11.5px/1 var(--font); font-variant-numeric: tabular-nums; }
+.mk { display: grid; place-items: center; min-width: 20px; height: 20px; margin-top: -1px; padding: 0 5px; font: 700 11.5px/1 var(--font); font-variant-numeric: tabular-nums; }
 .mk.q { border-radius: 6px; color: var(--fg2); box-shadow: inset 0 0 0 1.5px var(--line-2); }
 .it.cur .mk.q { background: #3b82f6; color: #fff; box-shadow: none; }
 .mk.n { border-radius: 10px 10px 10px 3px; background: #f59e0b; color: #1c1300; }
 /* в списке номер комментария мягкий, залитый — только у открытого: метка на макете остаётся яркой (выбор владельца 08.12.2026, круг 4) */
 .it:not(.cur) .mk.n:not(.old) { background: var(--me-soft); color: var(--me); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--me-fill) 45%, transparent); }
+/* двузначный номер: знак растягивается в плашку с полями по бокам, а колонка номера шире сразу у всех строк списка — текст строк остаётся на одной линии */
+.list:has(.it[data-kind='q'] .mk.w2) .it[data-kind='q'] { grid-template-columns: minmax(26px, auto) minmax(0, 1fr) auto; }
+.list:has(.it.nt .mk.w2) .it.nt { grid-template-columns: minmax(25px, auto) minmax(0, 1fr); }
 .mk.n.old, .mk.q.old, .it.cur .mk.q.old { background: var(--well); color: var(--fg3); box-shadow: inset 0 0 0 1.5px var(--line-2); }
 .it-t { margin: 0; overflow: hidden; font-size: 13px; line-height: 18px; font-weight: 550; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .it.cur .it-t { font-weight: 650; -webkit-line-clamp: unset; }

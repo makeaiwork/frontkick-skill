@@ -703,9 +703,11 @@
   function framesHtml() {
     return `<div class="tools one" role="group" aria-label="${t('frames')}"><span class="thumb"></span><button type="button" data-act="frames" aria-pressed="${!!UI.frames}" aria-label="${t('frames_agent')}" data-tip="${t('frames_agent')}" data-key="F">${I('frames')}</button></div>`;
   }
+  /* номер строки списка; двузначный помечен: знак шире, и колонка номера в списке расширяется под него (см. .mk.w2 в стилях) */
+  const mk = (cls, n) => `<span class="mk ${cls}${+n > 9 ? ' w2' : ''}">${n}</span>`;
   function qHtml(q, i) {
     const on = cur && cur.kind === 'q' && cur.id === q.id, open = on || expand(), a = ansOf(q), edit = live() || canAdd(q), done = a.choice != null, own = !done && !!(a.comment || '').trim(), rec = recOf(q), here = loc();
-    let h = `<article class="it${on ? ' cur' : answered(q) ? ' ok' : edit ? ' todo' : ''}${open && !on ? ' open' : ''}" data-act="go" data-kind="q" data-id="${esc(q.id)}"><span class="mk q">${i + 1}</span><div><h3 class="it-t">${esc(q.title)}</h3>` +
+    let h = `<article class="it${on ? ' cur' : answered(q) ? ' ok' : edit ? ' todo' : ''}${open && !on ? ' open' : ''}" data-act="go" data-kind="q" data-id="${esc(q.id)}">${mk('q', i + 1)}<div><h3 class="it-t">${esc(q.title)}</h3>` +
       (!open && done ? `<p class="it-s">${esc(q.options[a.choice].title)}</p>` : !open && own ? `<p class="it-s">${esc(a.comment.trim())}</p>` : '') + `</div><span class="st${done ? ' ok' : own ? ' own' : ''}">${done || own ? I('check') : ''}</span>`;
     if (open) {
       /* слова человека, по которым задан вопрос: один комментарий — в две строки, несколько — по строке на каждый */
@@ -729,9 +731,9 @@
     const on = cur && cur.kind === 'n' && cur.id === n.id, icon = { pin: 'pin', area: 'area', text: 'text' }[n.kind];
     const diff = n.kind === 'text' ? `<del>${esc(n.before)}</del> <ins>${esc(n.after)}</ins>` : '';
     const place = n.kind === 'area' ? t('area_size', { w: n.box.w, h: n.box.h }) : n.kind === 'pin' ? n.quote || '' : '';
-    const head = `<article class="it nt${on ? ' cur' : ''}" data-act="go" data-kind="n" data-id="${esc(n.id)}"><span class="mk n">${n.n}</span>`;
-    if (!on) return head + (diff ? `<p class="nt-a"><span class="diff">${diff}</span></p>` : `<p class="nt-a${n.comment ? '' : ' dim'}">${esc(n.comment || place || t('element'))}</p>`) + '</article>';
-    return head.replace('<span class="mk n">', '<div class="rp-h"><span class="mk n">') + `<b>${t('note_' + n.kind)}</b><span class="grow"></span>` +
+    const head = `<article class="it nt${on ? ' cur' : ''}" data-act="go" data-kind="n" data-id="${esc(n.id)}">`, num = mk('n', n.n);
+    if (!on) return head + num + (diff ? `<p class="nt-a"><span class="diff">${diff}</span></p>` : `<p class="nt-a${n.comment ? '' : ' dim'}">${esc(n.comment || place || t('element'))}</p>`) + '</article>';
+    return head + '<div class="rp-h">' + num + `<b>${t('note_' + n.kind)}</b><span class="grow"></span>` +
       (mine(n) ? `<button type="button" class="ib sm" data-act="del" data-id="${esc(n.id)}" aria-label="${t('note_delete', { n: n.n })}" data-tip="${t('delete')}">${I('trash')}</button>` : '') + '</div><div class="rp-b">' +
       (place ? `<p class="nt-w">${I(icon)}<span>${esc(place)}</span></p>` : '') + (diff ? `<p class="diff">${diff}</p>` : '') +
       (mine(n) || n.comment ? `<textarea class="fld bare" rows="1" data-in="nc" data-id="${esc(n.id)}" placeholder="${n.kind === 'text' ? t('ph_text_note') : t('comment')}" aria-label="${t('note_n', { n: n.n })}"${mine(n) ? '' : ' readonly'}>${esc(n.comment || '')}</textarea>` : '') +
@@ -783,7 +785,7 @@
     const r = kind === 'r' ? S.brief.replies[i] : null, c = r ? null : S.brief.changes[i], on = cur && cur.kind === kind && cur.id === i;
     const raw = r ? D.reopened[r.to] || '' : itemNote(i), said = raw.trim(), state = said ? 'back' : walkOk(kind, i) ? 'ok' : live() ? 'todo' : 'idle';
     const old = r ? oldNote(r.to) || {} : null, lab = r && REPLY[r.state] ? esc(t(REPLY[r.state])) : '', st = r && REPLY[r.state] ? ' st-' + r.state : '';
-    const num = !r ? '' : old.item ? `<span class="mk q old">${old.item}</span>` : old.n ? `<span class="mk n${on ? '' : ' soft'}">${old.n}</span>` : '';
+    const num = !r ? '' : old.item ? mk('q old', old.item) : old.n ? mk(on ? 'n' : 'n soft', old.n) : '';
     const head = `<article class="it rp ${on ? 'cur' : state}${st}" data-act="go" data-kind="${kind}" data-id="${i}">`;
     if (!on) return head + SX[state === 'idle' ? 'todo' : state] + `<p class="rp-a">${lab ? `<b>${lab}</b>` : ''}${esc(r ? r.text || t('reply_done') : c.title)}</p>${num}` +
       (said ? `<p class="rp-own">${I('back')}<span>${esc(said)}</span></p>` : '') + '</article>';
