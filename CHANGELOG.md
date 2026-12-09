@@ -6,6 +6,16 @@ GitHub release text is printed from it by `node frontkick.mjs notes <version>`.
 Keep the format: a heading `## <version> — <YYYY-MM-DD>`, then `### en` and `### ru`, then one line
 per change: `- **Title.** One or two sentences.` Plain text only, no links or code. Newest first.
 
+## 0.2.7 — 2026-12-09
+
+### en
+
+- **What the agent shows is always the blue frame.** In Check what is done and in a question about your comment, the page used to show your comment of the previous round again, in amber, as if you had just left it. Now amber marks are only the comments of the current round. When the agent gave no frame of its own, the blue frame stands where your comment was.
+
+### ru
+
+- **То, что показывает агент, всегда в синей рамке.** В списке «Проверьте сделанное» и в вопросе по вашему комментарию страница снова показывала комментарий прошлого раунда, янтарным, будто вы только что его оставили. Теперь янтарные метки есть только у комментариев текущего раунда. Если агент своей рамки не дал, синяя рамка встаёт туда, где был ваш комментарий.
+
 ## 0.2.6 — 2026-12-09
 
 ### en

@@ -33,7 +33,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 
-const VERSION = '0.2.6';
+const VERSION = '0.2.7';
 const REPO = 'https://github.com/makeaiwork/frontkick-skill';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
@@ -366,7 +366,7 @@ function lint(brief, review) {
     for (const r of brief.replies || []) if (r.state && r.state !== 'done') bad.push(`reply to ${r.to} has state "${r.state}": replies hold only what is done. Remove this reply and ask a question with "re": "${r.to}" (one question may cover several comments: "re": ["n4", "n5"]); its text says what you did or why not, your recommendation goes first`);
     for (const q of brief.questions || []) for (const id of reOf(q)) if (fb && !said.includes(id)) out.push(`question ${q.id}: "re": "${id}" names no comment of the previous round`);
     /* ответ без areas: человек видит только свою старую метку, а если агент это место убрал — ничего */
-    for (const r of brief.replies || []) if (!(r.areas || []).length) out.push(`reply to ${r.to} has no "areas": the person sees no frame on what you changed. Give "view" and "areas" of the place as it is now (if you removed the element, outline the block where it was)`);
+    for (const r of brief.replies || []) if (!(r.areas || []).length) out.push(`reply to ${r.to} has no "areas": the frame stands where the comment was, not on what you changed. Give "view" and "areas" of the place as it is now (if you removed the element, outline the block where it was)`);
     for (const id of said) if (!covered.has(id)) out.push(`comment ${id} has no answer: reply to it in replies (done) or ask a question with "re": "${id}"`);
   }
   const ids = new Set();

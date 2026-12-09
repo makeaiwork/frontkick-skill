@@ -416,24 +416,27 @@
   }
 
   /* ---------- метки поверх макета: каждый кадр ---------- */
-  let dirty = true, cache = { rings: [], tag: '', notes: [] };
+  let dirty = true, cache = { rings: [], spots: [], tag: '', notes: [] };
   const ringEls = [], noteEls = {};
   const hov = mark('hov'), drag = mark('box');
   const ghost = Object.assign(document.createElement('span'), { className: 'pin cur new', hidden: true }); ghost.setAttribute('aria-hidden', 'true'); pinsEl.append(ghost);
   function mark(cls) { const el = document.createElement('div'); el.className = cls; el.hidden = true; marks.append(el); return el; }
   function recache() {
-    dirty = false; cache = { rings: [], tag: '', notes: [] };
+    dirty = false; cache = { rings: [], spots: [], tag: '', notes: [] };
     if (!S) return;
     try {
       const item = curItem(), here = loc();
       if (item && UI.frames && (cur.kind === 'q' || cur.kind === 'c' || (cur.kind === 'r' && item.areas))) {
         cache.rings = areasOf(item); cache.tag = cur.kind === 'q' ? String(Q().indexOf(item) + 1) : '';
       }
-      const list = D.notes.slice();
-      if (cur?.kind === 'r' || cur?.kind === 'q') for (const id of cur.kind === 'r' ? [item.to] : reOf(item || {})) { const old = oldNote(id); if (old) list.push(Object.assign({ old: true }, old)); }
-      cache.notes = list.filter(n => n.view === here);
-      /* агент назвал место, а на его странице такого нет: строка в карточке скажет об этом, и агент узнает из ответов */
-      const want = item && cur.kind !== 'n' && (item.areas || []).length && here === norm(viewOf(cur.kind, item) || here);
+      /* янтарные метки — только комментарии этого круга. Комментарий прошлого круга уже отправлен: в ответе и в вопросе по нему
+         место показывает агент, синей рамкой. Своих рамок агент не дал или их нет на странице — синяя рамка встаёт туда, где был комментарий */
+      cache.notes = D.notes.filter(n => n.view === here);
+      const onView = !!item && here === norm(viewOf(cur.kind, item) || here);
+      if (item && UI.frames && !cache.rings.length && (cur.kind === 'r' || cur.kind === 'q'))
+        cache.spots = (cur.kind === 'r' ? [item.to] : reOf(item)).map(oldNote).filter(n => n && n.path && (n.view === here || onView)).map(n => Object.assign({ old: true }, n));
+      /* агент назвал место, а на его странице такого нет: агент узнает из ответов, а строка в карточке скажет об этом, если показать нечего */
+      const want = item && cur.kind !== 'n' && (item.areas || []).length && onView;
       if (want && !cache.rings.length) { if (!lostAt) lostAt = Date.now(); } else lostAt = 0;
       /* пока страница достраивается, годится только само место; блок выше него — когда ждать уже нечего */
       if (seekUntil) { if (Date.now() > seekUntil) { seekUntil = 0; scrollToCur(); } else if (scrollToCur(true)) seekUntil = 0; }
@@ -441,10 +444,11 @@
   }
   let lostAt = 0;
   function lostSync() {
-    const on = !!lostAt && Date.now() - lostAt > 2500, el = panel.querySelector('.it.cur .lost');
-    if (el && el.hidden === on) el.hidden = !on;
+    const on = !!lostAt && Date.now() - lostAt > 2500, el = panel.querySelector('.it.cur .lost'), tell = on && !cache.spots.some(n => noteRectSafe(n));
+    if (el && el.hidden === tell) el.hidden = !tell;
     if (on && cur && live()) { const key = cur.kind + ':' + cur.id, box = D.lost || (D.lost = {}); if (!box[key]) { const item = curItem(); box[key] = { view: viewOf(cur.kind, item) || '', areas: item.areas, title: item.title || item.to || '' }; changed(); } }
   }
+  function noteRectSafe(n) { try { return noteRect(n); } catch { return null; } }
   function tick() {
     if (seekUntil && Date.now() > seekUntil) dirty = true;
     if (dirty) recache();
@@ -453,20 +457,22 @@
     try {
       /* рамка вокруг всей страницы уходила за край экрана и пропадала: держим её внутри видимой части */
       const fw = fwin(), edge = { l: 7, t: 7, r: fw.innerWidth - 7, b: fw.innerHeight - 7 };
-      for (const els of cache.rings) {
-        const r = rectOf(els), c0 = r && inter(r, clipOf(els[0])), c = c0 && inter(c0, edge); if (!c) continue;
+      const ring = c0 => {
+        const c = c0 && inter(c0, edge); if (!c) return;
         const el = ringEls[used] || (ringEls[used] = Object.assign(mark('ring'), { innerHTML: '<span class="tag"></span>' }));
         const o = out(c, 4); put(el, o); el.hidden = false;
         el.firstChild.textContent = cache.tag; el.firstChild.hidden = !cache.tag || used > 0;
         el.classList.toggle('in', o.t < 30);
         used++;
-      }
+      };
+      for (const els of cache.rings) { const r = rectOf(els); ring(r && inter(r, clipOf(els[0]))); }
+      for (const n of cache.spots) ring(noteRect(n));
       const seen = {};
       for (const n of cache.notes) {
         const c = noteRect(n); if (!c) continue;
         const k = noteEls[n.id] || (noteEls[n.id] = { pin: Object.assign(document.createElement('button'), { type: 'button', className: 'pin' }), box: mark('box') });
         if (!k.pin.isConnected) pinsEl.append(k.pin);
-        const o = out(c), on = !picking && cur && (cur.id === n.id || (cur.kind === 'r' && n.old));
+        const o = out(c), on = !picking && cur && cur.id === n.id;
         seen[n.id] = 1; k.pin.hidden = false; k.pin.dataset.id = n.id; k.pin.textContent = n.n; k.pin.classList.toggle('cur', !!on);
         k.pin.setAttribute('aria-label', t('note_n', { n: n.n }));
         put(k.pin, pinAt(o));
