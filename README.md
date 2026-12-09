@@ -15,7 +15,9 @@ FrontKick is an agent skill for Claude Code, Codex and other coding agents that 
 
 Each option can switch the mockup to show itself (the eye button). Questions you have not answered stay marked, and the arrow stays gray until you answer them or send anyway.
 
-When a round has no questions, what the agent did becomes the list to go through: numbered "Take a look" cards, the first one already open with its screen, a Next button to the following one and a counter of what you have seen. Each card takes a comment, and the agent replies to it in the next round. In a round with questions the changes wait in the agent card under a "Show N changes" button.
+What the agent did comes as one list to go through, "Check what is done": its replies to your comments and the changes it made on its own. The first item is already open with its screen, the "OK, next" button accepts it and opens the following one, and a counter shows how many you have checked. Each item takes a remark, and the agent answers it in the next round. If the agent could not simply do what you asked, your comment comes back as a question with options.
+
+![Round 2: the Check what is done list with the first item accepted and the second one open, the new headline framed on the page](assets/screenshots/done.png)
 
 ![A question about which billing to show first, with two comments already left on the page](assets/screenshots/review.png)
 

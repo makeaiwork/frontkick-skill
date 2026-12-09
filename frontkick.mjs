@@ -33,7 +33,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 
-const VERSION = '0.2.5';
+const VERSION = '0.2.6';
 const REPO = 'https://github.com/makeaiwork/frontkick-skill';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
@@ -49,12 +49,13 @@ const REVIEW = path.resolve(reviewArg || '.');
 const DIR = cmd === 'queue' || cmd === 'new' ? REVIEW : path.dirname(REVIEW);
 const F = { state: path.join(DIR, 'state.json'), draft: path.join(DIR, 'draft.json'), server: path.join(DIR, 'server.json') };
 const readJson = (file, def) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return def; } };
-/* настройки человека на все ревью и все порты: плюсы и минусы у вариантов, все вопросы раскрыты, проверять обновления */
+/* настройки человека на все ревью и все порты: плюсы и минусы у вариантов, все вопросы раскрыты, проверять обновления;
+   hinted — человек хоть раз принял ревью, подсказка «Нажмите сюда» у стрелки больше не нужна */
 const PREFS = path.join(os.homedir(), '.config', 'frontkick', 'prefs.json');
-const prefs = () => Object.assign({ pros: true, expand: false, updates: true }, readJson(PREFS, {}));
+const prefs = () => Object.assign({ pros: true, expand: false, updates: true, hinted: false }, readJson(PREFS, {}));
 function savePrefs(next) {
   const p = prefs();
-  for (const k of ['pros', 'expand', 'updates']) if (typeof next[k] === 'boolean') p[k] = next[k];
+  for (const k of ['pros', 'expand', 'updates', 'hinted']) if (typeof next[k] === 'boolean') p[k] = next[k];
   fs.mkdirSync(path.dirname(PREFS), { recursive: true }); fs.writeFileSync(PREFS, JSON.stringify(p, null, 2) + '\n');
   return p;
 }
@@ -354,6 +355,20 @@ function lint(brief, review) {
   if (review === brief && target.entry) page('target.entry', target.entry);
   (brief.changes || []).forEach((c, i) => page(`change ${i + 1} "${(c.title || '').slice(0, 24)}"`, c.view));
   (brief.replies || []).forEach(r => page(`reply to ${r.to}`, r.view));
+  /* ответы на комментарии человека: в блоке «Ваши правки» только сделанное, остальное — вопросом с re; у каждого комментария есть ответ или вопрос */
+  if (review !== brief) {
+    const st = readJson(F.state, null), fb = st && [...(st.rounds || [])].reverse().map(r => r.feedback).find(Boolean);
+    const said = fb ? [...(fb.notes || []).map(n => n.id), ...Object.entries(fb.changeNotes || {}).filter(([, x]) => (x.comment || '').trim()).map(([k]) => k)] : [];
+    /* re — id комментария или список id, когда один вопрос закрывает несколько комментариев */
+    const reOf = q => [].concat(q.re || []).filter(x => typeof x === 'string' && x);
+    const covered = new Set([...(brief.replies || []).map(r => r.to), ...(brief.questions || []).flatMap(reOf)]);
+    /* ответ не про сделанное в ленту «Проверьте сделанное» не попадает: такой круг не уходит, пока агент не задаст его вопросом */
+    for (const r of brief.replies || []) if (r.state && r.state !== 'done') bad.push(`reply to ${r.to} has state "${r.state}": replies hold only what is done. Remove this reply and ask a question with "re": "${r.to}" (one question may cover several comments: "re": ["n4", "n5"]); its text says what you did or why not, your recommendation goes first`);
+    for (const q of brief.questions || []) for (const id of reOf(q)) if (fb && !said.includes(id)) out.push(`question ${q.id}: "re": "${id}" names no comment of the previous round`);
+    /* ответ без areas: человек видит только свою старую метку, а если агент это место убрал — ничего */
+    for (const r of brief.replies || []) if (!(r.areas || []).length) out.push(`reply to ${r.to} has no "areas": the person sees no frame on what you changed. Give "view" and "areas" of the place as it is now (if you removed the element, outline the block where it was)`);
+    for (const id of said) if (!covered.has(id)) out.push(`comment ${id} has no answer: reply to it in replies (done) or ask a question with "re": "${id}"`);
+  }
   const ids = new Set();
   /* заголовок ревью стоит в шапке панели рядом с кнопками: одна строка — до 30 знаков, дальше перенос на вторую */
   if ((brief.title || '').length > REVIEW_MAX) out.push(`review title is ${brief.title.length} chars, one line of the panel header fits up to ${REVIEW_MAX}; name the screen or the task in a few words, the rest goes to summary`);
@@ -614,6 +629,7 @@ function serve() {
       const r = current();
       r.feedback = { ...data, round: r.n, sentAt: new Date().toISOString() };
       state.status = data.verdict === 'approve' ? 'approved' : 'working'; state.progress = []; state.finished = false;
+      if (data.verdict === 'approve' && !prefs().hinted) try { savePrefs({ hinted: true }); } catch { /* подсказка покажется ещё раз */ }
       writeJson(path.join(DIR, `feedback-${r.n}.json`), r.feedback);
       fs.writeFileSync(path.join(DIR, `feedback-${r.n}.md`), markdown(review, r));
       fs.rmSync(F.draft, { force: true });
@@ -754,6 +770,10 @@ function markdown(review, round) {
   if (!f) return '';
   const verdict = { approve: 'accepted as is', changes: 'to work, with changes', reject: 'not accepted, redo' }[f.verdict] || 'to work';
   L.push(`# ${review.title || 'Review'}: round ${round.n}`, '', `Outcome: ${verdict}`);
+  /* «В работу», выбранное из меню, но без единого замечания: работы нет, агенту остаётся закончить ревью, иначе вкладка вечно показывает его за работой */
+  const empty = f.verdict !== 'approve' && !(f.overall || '').trim() && !(f.notes || []).length && !Object.values(f.changeNotes || {}).some(x => (x.comment || '').trim())
+    && !Object.values(f.reopened || {}).some(x => (x || '').trim()) && !Object.values(f.answers || {}).some(a => a && (a.choice != null || (a.comment || '').trim())) && !b.questions.length;
+  if (f.verdict === 'approve' || empty) L.push('', (empty ? 'Nothing to change: the person sent the round without a single comment. ' : '') + 'Finish the review now, before any other work: frontkick.mjs stop <review.json>');
   if ((f.overall || '').trim()) L.push('', 'Overall: ' + f.overall.trim());
   if (b.questions.length) {
     L.push('', '## Answers to questions');
@@ -772,6 +792,9 @@ function markdown(review, round) {
     L.push('', '## Comments on the mockup');
     for (const n of f.notes) L.push(...noteLines(n));
   }
+  /* места, которые агент назвал, а панель на странице не нашла: человек видел экран без рамки */
+  const lost = Object.entries(f.lost || {});
+  if (lost.length) { L.push('', '## Places the panel did not find on the page', 'The person saw these screens without a frame. Fix `view` or `areas` next time: open the page and check the selector.'); for (const [k, x] of lost) L.push(`- ${k}${x.title ? ' "' + x.title + '"' : ''}: \`${JSON.stringify(x.areas)}\` on page \`${x.view}\``); }
   for (const x of f.extras || []) if ((x.text || '').trim()) L.push('', `Added after sending (${x.n}): ${x.text.trim()}`);
   return L.join('\n');
 }

@@ -6,6 +6,30 @@ GitHub release text is printed from it by `node frontkick.mjs notes <version>`.
 Keep the format: a heading `## <version> — <YYYY-MM-DD>`, then `### en` and `### ru`, then one line
 per change: `- **Title.** One or two sentences.` Plain text only, no links or code. Newest first.
 
+## 0.2.6 — 2026-12-09
+
+### en
+
+- **One list to check what is done.** The agent's replies to your comments and the changes it made on its own now come as one list, Check what is done, above the questions in every round. The first item is open with its screen, the OK, next button accepts it and opens the following one, and a counter shows how many you have checked.
+- **A remark right in the item.** Every item of the list has a field. What you write there goes to the agent, the item gets an amber mark, and the agent answers in the next round.
+- **Only what is done gets into the list.** If the agent could not simply do what you asked, your comment comes back as a question with options and the agent's recommendation, not as a bare question with an empty field. A round that breaks this rule is not sent.
+- **Your comments look tidier in the panel.** A folded comment is one line. An open one has a heading that names its kind: a comment on an element, a comment on an area or a text edit. It also shows the place it is pinned to, and a text edit shows what was and what it became.
+- **Frames find their place on pages that draw themselves late.** The panel waits for an app that renders after loading and scrolls to the place when it appears. A frame larger than the screen stays visible at its edges. When the place the agent named is not on the page, the panel says so, and the agent is told to fix it.
+- **A hint for your first approval.** Until you accept a review for the first time, a handwritten note at the arrow shows where to press when all looks good.
+- **A round sent without a single comment finishes the review.** The agent is told there is nothing to change, so the tab no longer shows it at work forever.
+- **Quieter colours.** The OK, next button is a deep green with white text. In the dark theme the fields inside cards take the colour of the panel and no longer stand out.
+
+### ru
+
+- **Один список «Проверьте сделанное».** Ответы агента на ваши комментарии и то, что он сделал сам, теперь идут одним списком над вопросами, в каждом раунде. Первый пункт уже открыт со своим экраном, кнопка «Ок, дальше» принимает его и открывает следующий, счётчик показывает, сколько пройдено.
+- **Замечание прямо в пункте.** У каждого пункта списка есть поле. Написанное уходит агенту, пункт получает янтарную отметку, агент отвечает в следующем раунде.
+- **В список попадает только сделанное.** Если агент не смог просто выполнить просьбу, ваш комментарий возвращается вопросом с вариантами и рекомендацией агента, а не голым вопросом с пустым полем. Раунд, который нарушает это правило, не отправляется.
+- **Ваши комментарии в панели стали аккуратнее.** Свёрнутый комментарий занимает одну строку. У открытого есть заголовок с его видом: комментарий к элементу, комментарий к области или правка текста. Там же видно место, к которому он привязан, а у правки текста видно, что было и что стало.
+- **Рамки находят место на страницах, которые рисуются с задержкой.** Панель ждёт приложение, которое отрисовывается после загрузки, и прокручивает к месту, когда оно появляется. Рамка больше экрана остаётся видна по его краям. Если места, которое назвал агент, на странице нет, панель так и пишет, а агент узнаёт, что его нужно исправить.
+- **Подсказка для первого принятия.** Пока вы ни разу не приняли ревью, рукописная надпись у стрелки показывает, куда нажать, когда всё устраивает.
+- **Раунд без единого замечания завершает ревью.** Агент узнаёт, что менять нечего, и вкладка больше не показывает его вечно за работой.
+- **Цвета стали спокойнее.** Кнопка «Ок, дальше» теперь глубокого зелёного цвета с белым текстом. В тёмной теме поля внутри карточек окрашены в цвет панели и больше не выбиваются.
+
 ## 0.2.5 — 2026-12-08
 
 ### en

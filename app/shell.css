@@ -1,3 +1,6 @@
+/* Рукописный шрифт подсказки у стрелки «Принять»: Caveat, лицензия OFL (fonts/OFL.txt). Браузер грузит только часть с нужными буквами */
+@font-face { font-family: 'FK Hand'; font-weight: 600; font-display: swap; src: url(fonts/caveat-cyrillic.woff2) format('woff2'); unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
+@font-face { font-family: 'FK Hand'; font-weight: 600; font-display: swap; src: url(fonts/caveat-latin.woff2) format('woff2'); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2212, U+FEFF, U+FFFD; }
 /* Ревью дизайна: панель рядом с макетом. Свой вид, от токенов макета не зависит.
    Цвет несёт смысл: синий — агент показывает место, янтарный — пометки человека, изумрудный — принято и «в работу». */
 :root {
@@ -5,7 +8,7 @@
   --pw: 372px;
   --stage: #ededf0; --panel: #fff; --well: #f6f6f7; --card: #fff; --line: #e6e6ea; --line-2: #d3d3d9;
   --fg: #18181b; --fg2: #52525b; --fg3: #71717a; --opt: #fff; --opt-line: #cfcfd6; --row-line: #dcdce2; --opt-sh: 0 1px 2px rgba(24, 24, 27, .05); --thumb: #fff; --thumb-sh: 0 1px 2px rgba(24, 24, 27, .14);
-  --acc: #0e9f6e; --acc-btn: #04845a; --acc-btn-h: #03724d; --on-acc: #fff; --acc-soft: #e6f6ef; --acc-ink: #04724d;
+  --acc: #0e9f6e; --acc-btn: #04845a; --acc-btn-h: #03724d; --on-acc: #fff; --acc-deep: #04845a; --acc-deep-h: #03724d; --fld: var(--well); --fld-line: var(--line); --acc-soft: #e6f6ef; --acc-ink: #04724d;
   --ag: #2563eb; --ag-soft: #e9f0fe; --me: #a25a06; --me-fill: #f59e0b; --me-soft: #fdf1d3; --bad: #c0392b; --bad-soft: #fbeae8;
   --sh-card: 0 0 0 1px var(--line-2), 0 1px 1px rgba(24, 24, 27, .04), 0 6px 16px -6px rgba(24, 24, 27, .16);
   --sh-pop: 0 0 0 1px rgba(24, 24, 27, .09), 0 2px 6px rgba(24, 24, 27, .07), 0 16px 36px -8px rgba(24, 24, 27, .24);
@@ -16,7 +19,7 @@
   color-scheme: dark;
   --stage: #0b0b0d; --panel: #19191c; --well: #121214; --card: #232327; --line: #2b2b30; --line-2: #3b3b42;
   --fg: #f4f4f5; --fg2: #b6b6bf; --fg3: #8d8d97; --opt: #19191c; --opt-line: #46464e; --row-line: #45454d; --opt-sh: 0 0 0 0 transparent; --thumb: #2f2f35; --thumb-sh: 0 1px 2px rgba(0, 0, 0, .5);
-  --acc: #34d399; --acc-btn: #34d399; --acc-btn-h: #5ee0ae; --on-acc: #04271a; --acc-soft: #133328; --acc-ink: #6ee7b7;
+  --acc: #34d399; --acc-btn: #34d399; --acc-btn-h: #5ee0ae; --on-acc: #04271a; --acc-deep: #1b7f5d; --acc-deep-h: #20916a; --fld: var(--panel); --fld-line: var(--line-2); --acc-soft: #133328; --acc-ink: #6ee7b7;
   --ag: #6ba6fb; --ag-soft: #17294a; --me: #fbbf24; --me-fill: #f59e0b; --me-soft: #38280a; --bad: #f08a7c; --bad-soft: #3a1c18;
   --sh-card: 0 0 0 1px var(--line-2), 0 8px 20px -8px rgba(0, 0, 0, .6);
   --sh-pop: 0 0 0 1px rgba(255, 255, 255, .09), 0 18px 40px -8px rgba(0, 0, 0, .7);
@@ -112,12 +115,18 @@ body[data-open='false'] .panel { display: none; }
 .list, .composer { overflow-wrap: anywhere; }
 .list { overflow-x: hidden; }
 .gh { display: flex; align-items: baseline; gap: 6px; padding: 16px 14px 6px; color: var(--fg2); font-size: 12px; line-height: 16px; font-weight: 600; }
-.gh .n { color: var(--fg3); font-weight: 500; font-variant-numeric: tabular-nums; }
+/* число пунктов в кружке: не сливается с цифрой в самом заголовке («из круга 2») */
+.gh .n { align-self: center; display: inline-grid; place-items: center; min-width: 18px; height: 18px; margin-left: 2px; padding: 0 5px; border-radius: 9px; background: var(--line); color: var(--fg2); font-size: 11px; line-height: 1; font-weight: 600; font-variant-numeric: tabular-nums; }
+.gh .n:empty { display: none; }
+.gh .toq { min-width: 0; overflow: hidden; text-overflow: ellipsis; padding: 0; border: 0; background: none; color: var(--fg3); font: 500 12px/16px var(--font); white-space: nowrap; }
+.gh .toq:hover { color: var(--fg); }
 /* «Без ответа»: переключатель в строке заголовка */
 .sw { display: inline-flex; align-items: center; gap: 6px; padding: 2px 0; border: 0; background: none; color: var(--fg2); font-size: 12px; line-height: 16px; font-weight: 500; white-space: nowrap; }
 /* строка «Вопросы»: счёт слева, действия справа */
 .gh.qh { position: sticky; top: 0; z-index: 3; align-items: center; gap: 8px; margin-top: 6px; padding: 10px 14px 8px; background: var(--panel); }
-.gh .meter { margin-left: 2px; font-weight: 500; }
+.gh .meter { flex: none; margin-left: 2px; font-weight: 500; }
+.gh.qh { white-space: nowrap; }
+.gh.qh:has(.toq) .meter .bar { width: 36px; }
 .gh .meter .ok { color: var(--acc-ink); }
 .rec.all { padding: 0; background: none; cursor: pointer; }
 .rec.all:hover { border-style: solid; background: var(--acc-soft); }
@@ -142,31 +151,20 @@ body[data-open='false'] .panel { display: none; }
 
 /* сообщение агента: что сделано в этом круге */
 .agent { margin: 10px 10px 0; padding: 11px 12px 10px; border-radius: 12px; background: var(--well); }
-.agent-h { display: flex; align-items: center; gap: 7px; width: 100%; padding: 0; border: 0; background: none; font-size: 12px; line-height: 16px; color: var(--fg3); text-align: left; }
-.agent-h .n { font-variant-numeric: tabular-nums; }
-.agent-h > .i { width: 14px; height: 14px; transition: rotate .15s; }
-.agent-h:hover > .i { color: var(--fg); }
-.agent.folded { padding-bottom: 11px; }
-div.agent-h { cursor: default; }
+.agent-h { display: flex; align-items: center; gap: 7px; font-size: 12px; line-height: 16px; color: var(--fg3); }
 /* свёрнутый блок: две строки пояснения и явная кнопка, которая раскрывает список сделанного */
-.agent.folded p.one { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-.show-done { display: inline-flex; align-items: center; gap: 7px; height: 28px; margin-top: 9px; padding: 0 11px 0 9px; border: 0; border-radius: 8px; background: var(--card); box-shadow: inset 0 0 0 1px var(--line-2); color: var(--fg); font: 600 12.5px/1 var(--font); }
-.show-done:hover { background: var(--line); }
-.show-done .i { width: 15px; height: 15px; color: var(--fg2); }
-.agent.folded .agent-h > .i { rotate: -90deg; }
 .agent-h b { color: var(--fg); font-weight: 650; }
 .glyph { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 6px; background: var(--fg); color: var(--panel); }
 .glyph .i { width: 11px; height: 11px; stroke-width: 2.2; }
+/* настоящий знак агента на белой плашке, в своём цвете */
+.glyph.brand { flex: none; background: #fff; box-shadow: inset 0 0 0 1px rgba(24, 24, 27, .1); }
+.glyph.brand svg { width: 12px; height: 12px; }
 .agent p { margin: 7px 0 0; line-height: 19px; color: var(--fg); }
-.agent p.one { margin-top: 5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg2); }
 .steps .dot { top: 10px; }
 .steps { list-style: none; margin: 8px 0 0; padding: 0; }
 .steps li { position: relative; display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 7px; }
 .steps li + li { margin-top: 1px; }
 /* пункт с экраном: справа кнопка-глаз, та же, что у вариантов вопроса */
-.agent .steps li { grid-template-columns: 16px minmax(0, 1fr) auto; align-items: start; }
-.agent .steps .eye { margin-top: 2px; }
-.agent .steps .eye:hover { background: var(--panel); }
 .steps li::before { content: ''; position: absolute; left: 7.5px; top: 19px; bottom: -8px; width: 1px; background: var(--line-2); }
 .steps li:last-child::before { display: none; }
 .steps .dot { position: relative; top: 9px; justify-self: center; width: 7px; height: 7px; border-radius: 50%; background: var(--panel); box-shadow: 0 0 0 1.5px var(--fg3); }
@@ -196,8 +194,8 @@ button.step[aria-current='true'] { white-space: normal; }
 /* открытый вопрос обведён синим, как в первой версии панели: сразу видно, где вы (решение владельца 08.12.2026) */
 .it.cur[data-kind='q'] { box-shadow: 0 0 0 1.5px var(--ag), 0 4px 14px -8px rgba(0, 0, 0, .25); }
 /* открытый вопрос: номер у заголовка, пояснение, варианты и поле от левого края карточки (выбор владельца 08.12.2026, круг 4); заголовок на одной линии с названиями вариантов */
-.it.cur[data-kind='q'], .it.open[data-kind='q'] { column-gap: 14px; }
-.it.cur[data-kind='q'] .op, .it.open[data-kind='q'] .op { column-gap: 8px; padding-left: 8px; }
+.it.cur[data-kind='q'], .it.open[data-kind='q'] { column-gap: 10px; }
+.it.cur[data-kind='q'] .op, .it.open[data-kind='q'] .op { column-gap: 6px; padding-left: 6px; }
 /* пояснение прижато к заголовку, от вариантов отделено: оно про заголовок, а не про первый вариант */
 .it.cur[data-kind='q'] .body > .qq:first-child, .it.open[data-kind='q'] .body > .qq:first-child { margin: -5px 0 4px; }
 /* настройка «Все вопросы раскрыты»: каждый вопрос карточкой с вариантами, текущий отличает только синяя обводка */
@@ -220,18 +218,8 @@ button.step[aria-current='true'] { white-space: normal; }
 .st.own { color: var(--me-fill); }
 .body { grid-column: 1 / -1; display: grid; gap: 8px; margin-top: 11px; min-width: 0; }
 .qq { margin: 0; color: var(--fg2); line-height: 18px; }
-/* карточка «Посмотрите»: пункт сделанного в круге без вопросов */
-.it.see .st.ok .i { width: 14px; height: 14px; }
-.see-nav { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.see-nav .nx { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 9px 0 12px; border: 0; border-radius: 8px; background: var(--acc-btn); color: var(--on-acc); font: 650 12.5px/1 var(--font); }
-.see-nav .nx:hover { background: var(--acc-btn-h); }
-.see-nav .nx .i { width: 14px; height: 14px; }
-.see-nav .cm { flex: none; width: 28px; height: 28px; border-radius: 8px; box-shadow: inset 0 0 0 1px var(--line-2); }
-.see-nav .cm .i { width: 15px; height: 15px; }
-.see-nav .cm[aria-pressed='true'] { background: var(--me-soft); color: var(--me); box-shadow: none; }
 .it-s.own { color: var(--me); }
 .it-s.own .i { color: var(--me-fill); }
-.see-nav small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg3); font-size: 12px; }
 
 .ops { display: grid; gap: 6px; }
 /* вариант: кружок выбора слева, название и пояснения выстроены в одну линию справа от него, как в первой версии */
@@ -259,7 +247,7 @@ button.step[aria-current='true'] { white-space: normal; }
 .eye:hover { background: var(--well); color: var(--fg); }
 .eye[aria-pressed='true'] { background: var(--ag-soft); color: var(--ag); }
 
-.fld { display: block; width: 100%; min-height: 34px; padding: 7px 10px; border: 0; border-radius: 10px; background: var(--well); box-shadow: inset 0 0 0 1px var(--line); line-height: 18px; resize: none; }
+.fld { display: block; width: 100%; min-height: 34px; padding: 7px 10px; border: 0; border-radius: 10px; background: var(--fld); box-shadow: inset 0 0 0 1px var(--fld-line); line-height: 18px; resize: none; }
 .fld::placeholder { color: var(--fg3); }
 /* рамка поля в фокусе одна и та же в карточке и в поле внизу панели */
 .fld:focus { outline: none; background: var(--card); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--acc) 70%, var(--line-2)); }
@@ -267,11 +255,21 @@ button.step[aria-current='true'] { white-space: normal; }
 /* поле без своей рамки: текст комментария в карточке и поле внутри подвала */
 .fld.bare { min-height: 22px; padding: 2px 0; border-radius: 0; background: none; box-shadow: none; font-size: 13.5px; line-height: 20px; }
 .fld.bare:focus { background: none; box-shadow: none; }
-.it.note .where { font-size: 12.5px; line-height: 18px; margin-top: 0; }
-.it.note .body { margin-top: 4px; gap: 6px; }
-.it.note .fld.bare { margin: 0 -6px; width: calc(100% + 12px); padding: 4px 6px; border-radius: 8px; }
-.it.note .fld.bare:not([readonly]):hover { background: color-mix(in srgb, var(--well) 60%, transparent); }
-.it.note .fld.bare:not([readonly]):focus { background: var(--well); box-shadow: inset 0 0 0 1px var(--line-2); }
+/* ваш комментарий к месту: свёрнутый — одна строка, раскрытый — заголовок с видом комментария, место серой строкой и текст (выбор владельца 09.12.2026) */
+.it.nt { grid-template-columns: 18px minmax(0, 1fr); align-items: center; padding: 8px 9px 8px 10px; }
+.it.nt .mk.n { min-width: 18px; height: 18px; margin: 0; font-size: 10.5px; }
+.nt-a { margin: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; line-height: 18px; }
+.nt-a.dim { color: var(--fg2); }
+.nt-a .diff { line-height: 18px; }
+.it.nt.cur { display: block; padding: 12px; }
+.it.nt .rp-h .ib { margin: -5px -5px -5px 0; }
+.nt-w { display: flex; align-items: center; gap: 5px; min-width: 0; margin: 6px 0 0; color: var(--fg3); font-size: 12px; line-height: 16px; }
+.nt-w .i { flex: none; width: 12px; height: 12px; }
+.nt-w span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.it.nt p.diff { margin-top: 6px; font-size: 13.5px; line-height: 20px; }
+.it.nt .rp-b .fld.bare { margin: 3px -6px 0; width: calc(100% + 12px); padding: 4px 6px; border-radius: 8px; }
+.it.nt .fld.bare:not([readonly]):hover { background: color-mix(in srgb, var(--well) 60%, transparent); }
+.it.nt .fld.bare:not([readonly]):focus { background: var(--well); box-shadow: inset 0 0 0 1px var(--line-2); }
 .ib.sm { width: 22px; height: 22px; margin: -2px -4px 0 0; border-radius: 6px; }
 .ib.sm .i { width: 14px; height: 14px; }
 .ib.sm:hover { color: var(--bad); }
@@ -281,14 +279,75 @@ button.step[aria-current='true'] { white-space: normal; }
 .diff ins { background: var(--acc-soft); text-decoration: none; border-radius: 3px; padding: 0 2px; }
 .acts { display: flex; align-items: center; gap: 10px; min-height: 20px; }
 
-/* ответ агента на прошлый комментарий */
-.reply { position: relative; display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 7px; padding-top: 2px; color: var(--fg); line-height: 18px; }
-.reply .i { margin-top: 1px; color: var(--acc); }
-.reply.back .i { color: var(--me-fill); }
-.reply b { font-weight: 650; }
+/* лента «Проверьте сделанное». Свёрнутый пункт — одна строка: знак (кольцо, галочка, янтарный), ответ агента или название, номер вашего комментария.
+   Раскрытый по комментарию — две реплики, «Вы» и агент, во всю ширину карточки, без разделительных линий; у того, что агент сделал сам, — его знак,
+   название и пояснение. Ниже поле замечания и кнопка «Ок, дальше» (выбор владельца 09.12.2026) */
+.sx { flex: none; width: 18px; height: 18px; }
+.sx.todo circle { fill: none; stroke: var(--ag); stroke-width: 1.8; }
+.it.rp.idle .sx.todo circle { stroke: var(--line-2); }
+.sx.ok circle { fill: var(--acc); }
+.sx.back circle { fill: var(--me-fill); }
+.sx.ok path, .sx.back path { fill: none; stroke: var(--panel); stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.sx.back path { stroke-width: 1.6; }
+.it.rp { grid-template-columns: 18px minmax(0, 1fr) auto; align-items: center; padding: 8px 9px 8px 10px; }
+.it.rp .mk.n, .it.rp .mk.q { min-width: 18px; height: 18px; margin: 0; font-size: 10.5px; }
+.rp-a { margin: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; line-height: 18px; }
+.rp-a b { margin-right: 7px; font-weight: 600; }
+.it.rp.todo .rp-a { font-weight: 550; }
+.it.rp.ok .rp-a { color: var(--fg2); }
+.st-partly .rp-a b, .st-declined .rp-a b, .st-partly .lab, .st-declined .lab { color: var(--me); }
+.st-question .rp-a b, .st-question .lab { color: var(--ag); }
+.rp-own { grid-column: 2 / -1; display: flex; align-items: center; gap: 5px; min-width: 0; margin: 4px 0 0; color: var(--me); font-size: 12px; line-height: 16px; }
+.rp-own .i { width: 12px; height: 12px; color: var(--me-fill); }
+.rp-own span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* вопрос агента из прежних ревью ждёт ответа: строка чуть синее, как вопрос без ответа */
+.it.rp.st-question:not(.cur) { background: color-mix(in srgb, var(--ag) 9%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ag) 38%, var(--row-line)); }
+.it.rp.cur { display: block; padding: 12px; }
+.rp-h { display: flex; align-items: center; gap: 8px; min-height: 20px; cursor: pointer; }
+.rp-h b { font-weight: 650; }
+.rp-h.ag { margin-top: 14px; cursor: default; }
+.rp-h.own { align-items: flex-start; }
+.rp-h.own b { line-height: 19px; }
+.rp-h.own .glyph { margin-top: 1px; }
+.rp-n { margin: 5px 0 0; color: var(--fg2); line-height: 19px; }
+.lost { display: flex; align-items: center; gap: 6px; margin: 8px 0 0; color: var(--me); font-size: 12px; line-height: 16px; }
+.lost[hidden] { display: none; }
+.lost .i { flex: none; width: 13px; height: 13px; }
+.body > .lost { margin: 0; }
+.w-nav { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+.w-nav .nx { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 13px 0 9px; border: 0; border-radius: 9px; background: var(--acc-deep); color: #fff; font: 650 12.5px/1 var(--font); }
+.w-nav .nx:hover { background: var(--acc-deep-h); }
+.w-nav .nx .i { width: 15px; height: 15px; stroke-width: 2.2; }
+.w-nav .nx.plain { padding-left: 13px; background: none; box-shadow: inset 0 0 0 1px var(--line-2); color: var(--fg); }
+.w-nav .nx.plain:hover { background: var(--well); }
+.w-nav .nx.plain .i { display: none; }
+.w-nav small { color: var(--fg3); font-size: 12px; font-variant-numeric: tabular-nums; }
+.rp-h .lab { font-size: 12.5px; font-weight: 650; }
+.rp-me { margin-top: 6px; }
+.rp-me p, .qref p { margin: 0; color: var(--fg2); line-height: 19px; }
+.rp-me p.diff, .qref p.diff { color: var(--fg); }
+.rp-t { margin: 6px 0 0; font-size: 13.5px; line-height: 20px; }
+.rp-b .fld { margin-top: 14px; }
+/* слова человека: несколько строк, целиком по кнопке */
+.cl { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--cl, 3); overflow: hidden; white-space: pre-line; }
+.cl.full { display: block; }
+.more { display: inline-block; margin-top: 2px; padding: 0; border: 0; background: none; color: var(--fg3); font-size: 12px; line-height: 16px; font-weight: 500; }
+.more:hover { color: var(--fg); }
+/* вопрос, выросший из комментария человека: под заголовком сам комментарий цитатой с янтарной полосой, без подписи */
+.qref { margin: -3px 0 3px; padding-left: 10px; border-left: 2px solid color-mix(in srgb, var(--me-fill) 75%, transparent); }
+.qref p { font-size: 12.5px; line-height: 18px; }
 
 /* ---------- подвал панели ---------- */
 .pf { flex: none; display: grid; gap: 10px; padding: 10px 10px 10px; border-top: 1px solid var(--line); background: var(--panel); }
+/* подсказка от руки: лежит над подвалом на фоне панели, стрелка заходит в подвал к галочке; под ней список гаснет, чтобы текст читался */
+.pf:has(.hand) { position: relative; }
+.hand { position: absolute; right: 0; bottom: 100%; left: 0; height: 104px; pointer-events: none; color: var(--acc); background: linear-gradient(to bottom, transparent, var(--panel) 40%); }
+.hand[hidden] { display: none; }
+.hand-t { position: absolute; right: 106px; bottom: 34px; display: grid; justify-items: end; font: 600 25px/25px 'FK Hand', 'Bradley Hand', cursive; white-space: nowrap; }
+.hand-t span:first-child { margin-right: -10px; }
+.hand svg { position: absolute; right: 0; bottom: -42px; width: 100px; height: 100px; overflow: visible; }
+.hand path { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.panel.hinted .list { padding-bottom: 104px; }
 /* подвал одним блоком: поле и под ним строка действий в общей рамке */
 .cmp { display: grid; gap: 6px; padding: 8px 6px 6px 12px; border-radius: 14px; background: var(--well); box-shadow: inset 0 0 0 1px var(--line-2); transition: box-shadow .15s; }
 .cmp:focus-within { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--acc) 70%, var(--line-2)); }
