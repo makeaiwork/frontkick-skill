@@ -33,7 +33,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 
-const VERSION = '0.2.7';
+const VERSION = '0.2.8';
 const REPO = 'https://github.com/makeaiwork/frontkick-skill';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
@@ -358,7 +358,8 @@ function lint(brief, review) {
   /* ответы на комментарии человека: в блоке «Ваши правки» только сделанное, остальное — вопросом с re; у каждого комментария есть ответ или вопрос */
   if (review !== brief) {
     const st = readJson(F.state, null), fb = st && [...(st.rounds || [])].reverse().map(r => r.feedback).find(Boolean);
-    const said = fb ? [...(fb.notes || []).map(n => n.id), ...Object.entries(fb.changeNotes || {}).filter(([, x]) => (x.comment || '').trim()).map(([k]) => k)] : [];
+    const said = fb ? [...new Set([...(fb.notes || []).map(n => n.id), ...Object.entries(fb.changeNotes || {}).filter(([, x]) => (x.comment || '').trim()).map(([k]) => k),
+      ...Object.entries(fb.reopened || {}).filter(([, x]) => (x || '').trim()).map(([k]) => k)])] : [];
     /* re — id комментария или список id, когда один вопрос закрывает несколько комментариев */
     const reOf = q => [].concat(q.re || []).filter(x => typeof x === 'string' && x);
     const covered = new Set([...(brief.replies || []).map(r => r.to), ...(brief.questions || []).flatMap(reOf)]);

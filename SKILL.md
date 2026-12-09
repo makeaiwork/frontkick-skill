@@ -139,7 +139,7 @@ The text starts with `# <title>: round N` and `Outcome: ...`, then, when present
   - `text` (in the text: `text edit`): an in-place text edit, `before` and `after` (`Before: "..."`, `After: "..."`). Copy `after` into the source verbatim, unless the person wrote otherwise.
 - **Comments on what was done** (`changeNotes`), the remarks written in the items of "Check what is done" that come from `changes`: `c1`, `c2`... by the number of the change, with its `title`, `view` and the person's `comment`. Treat each like a comment on a place and reply to it in `replies` with `"to": "c2"`.
 - **Overall** (`overall`) and the **outcome** (`verdict`: `changes`, `approve`, `reject`). `seen` lists the changes the person opened (numbers from 0).
-- **Sent back** (`reopened`): the person's replies to your replies of the previous round, by note `id`.
+- **Sent back** (`reopened`): the person's replies to your replies of the previous round, by note `id`. Answer each one like a comment: a reply with the same `to`, or a question with `re`; the panel shows the person's words above your answer.
 
 Find the place in the source by `path` and `quote`, not by guessing. A comment on an element may refer to any state of the page: look at `view`.
 

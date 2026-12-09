@@ -582,7 +582,8 @@
       closeComposer(); cur = { kind: 'n', id: note.id }; changed(); draw(); toast(t('note_saved', { n: note.n }));
     }
   });
-  const nextN = () => Math.max(0, ...D.notes.map(x => x.n), ...((S.previous && S.previous.notes) || []).map(x => x.n)) + 1;
+  /* номер новой заметки выше всех, что на виду: своих, прошлого круга и тех, на которые агент отвечает в этом */
+  const nextN = () => Math.max(0, ...D.notes.map(x => x.n), ...((S.previous && S.previous.notes) || []).map(x => x.n), ...S.brief.replies.map(r => +(/^n(\d+)$/.exec(r.to) || [])[1] || 0)) + 1;
   function addNote(fields) {
     const n = nextN();
     const note = Object.assign({ id: 'n' + n, n, view: loc(), device: deviceText(), at: new Date().toISOString() }, fields);
@@ -636,7 +637,11 @@
   });
 
   /* ---------- список: что выбрано и куда смотреть ---------- */
-  const oldNote = id => ((S.previous && S.previous.notes) || []).find(n => n.id === id) || ((S.previous && S.previous.changeNotes) || {})[id];
+  /* слова человека из прошлого круга: комментарий к месту, замечание к сделанному или возражение на ответ агента (reopened) */
+  const oldNote = id => {
+    const p = S.previous || {}, back = String((p.reopened || {})[id] || '').trim();
+    return (p.notes || []).find(n => n.id === id) || (p.changeNotes || {})[id] || (back ? { id, comment: back } : undefined);
+  };
   function curItem() {
     if (!cur || !S) return null;
     if (cur.kind === 'q') return Q().find(q => q.id === cur.id);
@@ -778,7 +783,7 @@
     const r = kind === 'r' ? S.brief.replies[i] : null, c = r ? null : S.brief.changes[i], on = cur && cur.kind === kind && cur.id === i;
     const raw = r ? D.reopened[r.to] || '' : itemNote(i), said = raw.trim(), state = said ? 'back' : walkOk(kind, i) ? 'ok' : live() ? 'todo' : 'idle';
     const old = r ? oldNote(r.to) || {} : null, lab = r && REPLY[r.state] ? esc(t(REPLY[r.state])) : '', st = r && REPLY[r.state] ? ' st-' + r.state : '';
-    const num = !r ? '' : old.item ? `<span class="mk q old">${old.item}</span>` : `<span class="mk n${on ? '' : ' soft'}">${old.n || ''}</span>`;
+    const num = !r ? '' : old.item ? `<span class="mk q old">${old.item}</span>` : old.n ? `<span class="mk n${on ? '' : ' soft'}">${old.n}</span>` : '';
     const head = `<article class="it rp ${on ? 'cur' : state}${st}" data-act="go" data-kind="${kind}" data-id="${i}">`;
     if (!on) return head + SX[state === 'idle' ? 'todo' : state] + `<p class="rp-a">${lab ? `<b>${lab}</b>` : ''}${esc(r ? r.text || t('reply_done') : c.title)}</p>${num}` +
       (said ? `<p class="rp-own">${I('back')}<span>${esc(said)}</span></p>` : '') + '</article>';
