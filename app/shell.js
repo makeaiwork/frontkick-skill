@@ -686,7 +686,11 @@ import { mergeDraft, reconcile, replyIds, hasFeedback, outcomeIssue } from './re
       if (area) { drag.hidden = !pr; if (pr) put(drag, out(pr)); } else if (!dragFrom) drag.hidden = true;
       const nr = picking && !(editing && editing.was) ? (editing ? pickRect(true) : pr) : null;
       ghost.hidden = !nr;
-      if (nr) { const o = out(nr); ghost.textContent = nextN(); put(ghost, pinAt(o)); }
+      if (nr) {
+        const o = out(nr), label = String(nextN());
+        if (ghost.textContent !== label) ghost.textContent = label;
+        put(ghost, pinAt(o));
+      }
     } catch { /* фрейм перезагружается */ }
     for (let i = used; i < ringEls.length; i++) ringEls[i].hidden = true;
     if (!composer.hidden) placeComposer();

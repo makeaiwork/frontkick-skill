@@ -6,6 +6,28 @@ GitHub release text is printed from it by `node frontkick.mjs notes <version>`.
 Keep the format: a heading `## <version> — <YYYY-MM-DD>`, then `### en` and `### ru`, then one line
 per change: `- **Title.** One or two sentences.` Plain text only, no links or code. Newest first.
 
+## 0.3.0 — 2026-12-14
+
+### en
+
+- **Snapshots in comments.** The agent now gets a snapshot along with the page URL and the coordinates of the selected area. A dashed outline and a little space around the selection help the agent see exactly what you want changed.
+- **One draft across tabs.** Open another page of the same site in a new tab. Your comments and answers will be there too.
+- **The agent waits for your reply in every round.** Waiting starts automatically in Codex, Claude Code and other agents. If you close the last tab, FrontKick keeps your draft and the agent keeps waiting.
+- **Fewer repeats in the checklist.** When one change addresses several comments, the agent can group them into a single item for you to check.
+- **Sending work back.** With “Redo from scratch”, you no longer need to repeat a comment from the mockup in the general field. If there are no questions or comments, “To work” asks what to change.
+- **Finish a review early.** If you still have unchecked items, click “Approve” to go back to them or approve everything at once. The server stops when the agent receives your approval.
+- **Lower CPU usage.** While you type a comment, FrontKick no longer redraws the marker number on every frame.
+
+### ru
+
+- **Снимок в комментарии.** Вместе с адресом страницы и координатами выделенной области агент теперь получает снимок. Пунктирная рамка и небольшой отступ по краям помогают ему точнее понять, что вы просите изменить.
+- **Один черновик на все вкладки.** Откройте другую страницу того же сайта в новой вкладке. Комментарии и ответы появятся и там.
+- **Агент ждёт ответа в каждом раунде.** В Codex, Claude Code и других агентах ожидание начинается автоматически. Если закрыть последнюю вкладку, черновик сохранится, а агент продолжит ждать.
+- **Меньше повторов в списке «Проверьте сделанное».** Если по нескольким комментариям агент внёс одну правку, он может показать её одним пунктом.
+- **Как отправить макет на доработку.** Выбрали «Переделать заново»? Комментарий с макета можно не повторять в общем поле. Если нет ни вопросов, ни замечаний, по кнопке «В работу» FrontKick спросит, что изменить.
+- **Проверку можно закончить раньше.** Если остались непроверенные пункты, кнопка «Принять» предложит вернуться к ним или принять всё сразу. Когда агент получит подтверждение, сервер остановится.
+- **Меньше нагрузки на процессор.** Пока вы пишете комментарий, FrontKick больше не перерисовывает номер метки на каждом кадре.
+
 ## 0.2.9 — 2026-12-09
 
 ### en
