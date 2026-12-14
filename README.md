@@ -11,7 +11,11 @@ FrontKick is an agent skill for Claude Code, Codex and other coding agents that 
 1. The agent opens the panel next to your mockup or running app. The panel lists what changed and the agent's questions, each with options and the agent's recommendation first.
 2. You answer the questions, pin comments to elements, outline areas, and edit text in place.
 3. The round arrow sends your feedback back into the agent session as text and JSON. Pick the outcome next to it: send to the agent, approve as is, or ask to redo from scratch.
-4. The agent works on it and sends the next round to the same tab, until you approve the result.
+4. The agent works on it and sends the next round to the same tab, until you approve the result. Sending to work needs feedback or a decision to delegate unanswered questions. Redo needs an explanation anywhere in the feedback. Approving ends input immediately. The waiting command closes FrontKick after collecting approval. For another task, ask the agent to open the same mockup in a new review folder.
+
+Tabs for the same review share a draft. Open a same-site link in a new tab to check another page with its own device size. In a round without questions or remarks the grey approval button lets you check the remaining items or approve everything. Once all items have an OK, it turns green. Approval ends the review when the agent collects the answers.
+
+An area comment automatically attaches a local PNG of the selection with a dashed outline and up to 24 CSS pixels of nearby content. That margin can include sensitive text. When available, the browser paints the same preview iframe directly into a temporary canvas without reloading it. On older browsers a labeled approximation uses layout and measured text from the page. No screen sharing or recording permission is requested. Fonts, images, embedded media and complex effects may differ from the live page. If capture fails, the location and comment remain available and you can retry. Opening a comment restores its page and scroll position where possible. The expanded comment always shows its saved picture. Click it to open the full image.
 
 Each option can switch the mockup to show itself (the eye button). Questions you have not answered stay marked, and the arrow stays gray until you answer them or send anyway.
 
@@ -78,7 +82,7 @@ Node 18 or newer. No dependencies.
 
 ## Privacy and security
 
-Your reviews stay on your machine. FrontKick makes two kinds of requests to the internet. The first is the daily update check: one request to the GitHub releases API (`api.github.com/repos/makeaiwork/frontkick-skill/releases/latest`) with nothing about you or your project; turn it off with **Check for updates** in the view menu. The second happens only when a newer release is out and you open **What is new**: FrontKick reads `CHANGELOG.md` of this repository from `raw.githubusercontent.com`, again with nothing about you. The server binds to `127.0.0.1` only (ports 4400–4499) and rejects requests with any other `Host` header. The files of a review live in `<project>/.frontkick/<id>/`; add `.frontkick/` to `.gitignore` (the `new` command does this for you in a git repository). Your preferences are in `~/.config/frontkick/prefs.json`, the result of the last update check in `~/.config/frontkick/update.json`.
+FrontKick stores the review and cropped images locally. The agent receives their paths and can read them in the current session. FrontKick makes two kinds of requests to the internet. The first is the daily update check: one request to the GitHub releases API (`api.github.com/repos/makeaiwork/frontkick-skill/releases/latest`) with nothing about you or your project; turn it off with **Check for updates** in the view menu. The second happens only when a newer release is out and you open **What is new**: FrontKick reads `CHANGELOG.md` of this repository from `raw.githubusercontent.com`, again with nothing about you. The server binds to `127.0.0.1` only (ports 4400–4499) and rejects requests with any other `Host` header. The files of a review live in `<project>/.frontkick/<id>/`; add `.frontkick/` to `.gitignore` (the `new` command does this for you in a git repository). Your preferences are in `~/.config/frontkick/prefs.json`, the result of the last update check in `~/.config/frontkick/update.json`.
 
 ## Languages
 
@@ -86,7 +90,11 @@ The panel UI is available in English and Russian and follows the language you wr
 
 ## CLI reference
 
-The agent runs these commands; you normally need only `install` and `update`.
+The agent runs these commands. Most people only need `install` and `update`.
+
+Interactive reviews wait automatically on open, amend and each round for every agent, regardless of the display name. Use `--wait` explicitly, including with `open --no-browser` when you need a headless listener. For scripts or an existing listener use `--no-wait`. Closing the last tab before submitting keeps the listener running. The agent must keep following the running command. The server cannot restart an interrupted agent turn. The review folder retains the history for resuming later.
+
+Run `node --test test/*.test.mjs` to check the feedback lifecycle and draft merging with a temporary local server. To test snapshots, serve the repository on localhost and open `test/snapshot.html`. It checks cropping, price spacing, line breaks and the dashed outline.
 
 | Command | What it does |
 | --- | --- |
@@ -95,12 +103,12 @@ The agent runs these commands; you normally need only `install` and `update`.
 | `frontkick.mjs setup --use always\|ask [--scope global\|project] [--root <dir>] [--design html,app,figma]` | Write the "when to open FrontKick" rule into the agents' instruction files |
 | `frontkick.mjs setup --remove` | Take the rule out |
 | `frontkick.mjs new <project root> <id>` | Create the review folder `<root>/.frontkick/<id>/`, kept out of git |
-| `frontkick.mjs open <review.json> [--port N] [--no-browser] [--fresh] [--force]` | Check the review file, start the review server and open the tab; with errors in the file nothing opens (exit code 5) unless `--force` |
+| `frontkick.mjs open <review.json> [--wait] [--port N] [--no-browser] [--fresh] [--force]` | Check the review file, start the review server and open the tab; with errors in the file nothing opens (exit code 5) unless `--force` |
 | `frontkick.mjs wait <review.json> [--timeout sec] [--again]` | Wait for the person to send, print the answers |
-| `frontkick.mjs round <review.json> <round.json> [--amend] [--force]` | Next round: the agent's replies, new questions; `--amend` replaces the current round until the person sends it; a round with errors is not sent unless `--force` |
+| `frontkick.mjs round <review.json> <round.json> [--wait] [--amend] [--force]` | Next round: the agent's replies, new questions; `--amend` replaces the current round until the person sends it; a round with errors is not sent unless `--force` |
 | `frontkick.mjs note <review.json> "text"` | A "what I'm doing now" line in the tab |
 | `frontkick.mjs status <review.json>` | Where the review is now |
-| `frontkick.mjs stop <review.json> [--now]` | The agent has finished: the tab stays usable, the server stops when the tab is closed; `--now` stops it at once |
+| `frontkick.mjs stop <review.json> [--now]` | Finish without approval. Use `--now` to close immediately. Picking up approval closes automatically |
 | `frontkick.mjs queue <project root> [--open] [--all]` | Project reviews waiting for the person or the agent |
 | `frontkick.mjs update [--check]` | Update the folder to the latest release (`git pull`); `--check` only asks whether one is out |
 | `frontkick.mjs notes [version] [--lang ru]` | Print "what is new" of a version from `CHANGELOG.md`: the text of the GitHub release |

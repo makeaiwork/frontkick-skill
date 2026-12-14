@@ -55,7 +55,7 @@ body[data-mode='dock'][data-open='true'][data-side='left'] .stage { left: var(--
 .ring.in .tag { top: 4px; left: 4px; }
 /* место под курсором в режиме комментария: пунктир, как в первой версии, и слабая янтарная заливка */
 .hov { border-radius: 5px; outline: 2px dashed #f59e0b; outline-offset: 1px; background: rgba(245, 158, 11, .05); }
-.box { border-radius: 6px; border: 2px dashed #f59e0b; background: rgba(245, 158, 11, .08); }
+.box { border-radius: 6px; border: 2px dashed #f59e0b; background: rgba(245, 158, 11, .07); }
 .box.cur { background: rgba(245, 158, 11, .16); }
 /* правка текста: ровная заливка маркером, без подчёркивания со скруглением */
 .edit { border-radius: 3px; background: rgba(245, 158, 11, .16); }
@@ -327,6 +327,9 @@ button.step[aria-current='true'] { white-space: normal; }
 .w-nav small { color: var(--fg3); font-size: 12px; font-variant-numeric: tabular-nums; }
 .rp-h .lab { font-size: 12.5px; font-weight: 650; }
 .rp-me { margin-top: 6px; }
+.related { margin-top: 6px; }
+.related summary { font-size: 12px; color: var(--fg2); cursor: pointer; }
+.related .rp-h { margin-top: 10px; }
 .rp-me p, .qref p { margin: 0; color: var(--fg2); line-height: 19px; }
 .rp-me p.diff, .qref p.diff { color: var(--fg); }
 .rp-t { margin: 6px 0 0; font-size: 13.5px; line-height: 20px; }
@@ -624,3 +627,13 @@ button.step[aria-current='true'] { white-space: normal; }
 .toast.act button:focus-visible { outline: 2px solid var(--panel); outline-offset: 1px; }
 .pop .chk-slot .i { flex: none; }
 .pop .chk-slot span { min-width: 0; line-height: 17px; }
+
+.pop.ask.approve { width: min(324px, calc(100vw - 24px)); padding: 16px; max-height: calc(100vh - 60px); overflow: auto; }
+.pop.approve .ask-left b { font-size: 15px; line-height: 21px; letter-spacing: -.15px; }
+.pop.approve .ask-left p { font-size: 13px; line-height: 19px; margin: 0; }
+.pop.approve .ask-left .ab { margin-top: 10px; flex-wrap: wrap; }
+.pop.approve .ask-left .ab button { height: 34px; font-size: 13px; padding: 0 14px; }
+.shot { color: var(--fg2); font-size: 12px; }
+.shot p { margin: 0 0 6px; }
+.shot button { color: var(--acc-ink); background: var(--acc-soft); padding: 6px 10px; border: 0; border-radius: 8px; }
+.shot img { display: block; max-width: 100%; max-height: 200px; border-radius: 6px; }

@@ -1,3 +1,5 @@
+import { snapshot } from './snapshot.mjs';
+import { mergeDraft, reconcile, replyIds, hasFeedback, outcomeIssue } from './review.mjs';
 /* Ревью дизайна: панель рядом с макетом. Макет открыт во фрейме с того же адреса, в его страницу ничего не вставляется:
    рамки, метки и окно комментария рисуются здесь, поверх фрейма. Чужой текст выводится только через esc(). */
 (() => {
@@ -137,13 +139,13 @@
   /* ответ на вопрос: выбранный вариант или свой текст в поле «Свой вариант или комментарий» */
   const has = a => !!a && (a.choice != null || !!(a.comment || '').trim());
   /* досылка: пока агент работает, на вопрос, ушедший без ответа, можно ответить; такие ответы копятся в X до кнопки «Дослать агенту» */
-  /* круг отправлен: агент работает над ним, закончил или человек его принял; дописать можно во всех трёх случаях */
-  const after = () => S.status === 'working' || S.status === 'approved';
+  /* дослать можно до окончательного принятия */
+  const after = () => S.status === 'working';
   const canAdd = q => after() && gone !== 'closed' && !has(D.answers[q.id]);
   const ansOf = q => (canAdd(q) ? X.answers[q.id] : D.answers[q.id]) || {};
   const answered = q => has(ansOf(q));
   const extraKey = () => `frontkick-extra:${S.id}:${S.round}`;
-  const keepX = () => { try { localStorage.setItem(extraKey(), JSON.stringify(X)); } catch { /* останется в памяти вкладки */ } };
+  const keepX = () => scheduleSave();
   /* досланные тексты круга. Диктовка macOS и подсказки клавиатуры бывают, вставляют фразу ещё раз в поле, которое после отправки снова в фокусе:
      такой повтор не должен ни остаться в поле, ни переехать в новый круг как «недосланное» */
   const sentKey = round => `frontkick-sent:${S.id}:${round}`;
@@ -156,22 +158,116 @@
   const recOf = q => q.recommended == null ? 0 : q.recommended;
   /* итог по умолчанию. Пока человеку нечего сказать агенту (в круге нет вопросов, нет комментариев, возвратов и текста «В целом»),
      стрелка принимает ревью: «всё посмотрел, всё устраивает» не должно уходить агенту как «В работу». Первое замечание переводит её «В работу»; выбор из меню важнее */
-  const said = () => D.notes.length > 0 || itemNotesN() > 0 || Object.values(D.reopened).some(x => (x || '').trim()) || !!D.overall.trim() || Object.values(D.answers).some(has);
-  const verdict = () => D.verdict || (!Q().length && !said() ? 'approve' : 'changes');
+  const canApprove = () => !Q().length && !asks().length && !hasFeedback(D);
+  const verdict = () => D.verdict === 'reject' ? 'reject' : canApprove() ? D.verdict || 'approve' : 'changes';
+  const outstanding = () => walk().filter(([k,i]) => !walkOk(k,i));
+  const waiting = v => v === 'approve' ? outstanding().length > 0 : v === 'changes' && leftN() > 0;
   const device = () => DEVICES.find(d => d.id === UI.device) || DEVICES[0];
   const draftKey = () => `frontkick-draft:${S.id}:${S.round}`;
 
-  /* ---------- сохранение черновика ---------- */
+  // One version per server draft. Navigation and viewport remain local to each tab.
+  const cloneDraft = x => JSON.parse(JSON.stringify(x));
+  const currentDraft = () => live() ? D : X;
+  let base, saving, refreshPending = false;
+  const syncTag = () => ({ session:S.session, round:S.round, phase:S.status, rev:S.rev, version:S.draftVersion });
+  const matches = t => S.session === t.session && S.round === t.round && S.status === t.phase && S.rev === t.rev;
+  const recoveryKey = () => 'frontkick-unsaved:' + S.session + ':' + S.round + ':' + S.status;
+  const differs = () => JSON.stringify(currentDraft()) !== JSON.stringify(base);
+  function cleanDraft(state) {
+    const { _version, _round, _phase, ...d } = state.draft || {};
+    return Object.assign(state.status === 'review' ? blank() : {answers:{}, notes:[], text:''}, d);
+  }
+  function applyDraft(d) {
+    if (live()) {
+      for (const n of D.notes) {
+        if (n.kind !== 'text' || n.view !== loc()) continue;
+        const el = find(n.path);
+        if (!editing && el && !el.children.length && flat(el.innerText) === flat(n.after)) el.textContent = n.before;
+      }
+      D = d;
+    } else {
+      X = d;
+      D = Object.assign(blank(), S.sent || {});
+      D.notes = [...D.notes, ...X.notes];
+    }
+    if (cur && !curItem()) cur = null;
+    dirty = true; reapplyText();
+  }
+  function receive(state) {
+    if (state.session !== S.session || state.round !== S.round || state.status !== S.status ||
+        (state.sent?.extras?.length || 0) !== (S.sent?.extras?.length || 0)) return load();
+    if (state.rev < S.rev || (state.rev === S.rev && state.draftVersion <= S.draftVersion)) {
+      if (state.delivered !== S.delivered || state.finished !== S.finished || state.progress.length !== S.progress.length) {
+        S.delivered = state.delivered; S.finished = state.finished; S.progress = state.progress; draw();
+      }
+      return;
+    }
+    const amended = state.rev !== S.rev, local = currentDraft(), remote = cleanDraft(state);
+    const anchor = cur?.kind === 'n' ? curItem()?.uid : null;
+    const rebase = d => amended ? reconcile(d, S.brief, state.brief) : d;
+    const args = [rebase(base), rebase(local), remote];
+    let result = mergeDraft(...args);
+    if (result.conflicts.length && !window.confirm(t('conflict'))) result = mergeDraft(...args, true);
+    S = state; base = cloneDraft(remote);
+    if (amended) { cur = null; preview = ''; lostAt = 0; }
+    closeMenu();
+    applyDraft(cleanDraft({ status:S.status, draft:result.draft }));
+    if (anchor) { const n = D.notes.find(x => x.uid === anchor); if (n) cur = {kind:'n', id:n.id}; }
+    if (differs()) scheduleSave();
+    draw();
+  }
   function changed() {
     if (!live()) { X.notes = D.notes.filter(n => n.add); keepX(); drawFacts(); return drawExtra(); }
-    try { localStorage.setItem(draftKey(), JSON.stringify(D)); } catch { /* останется запись на диск */ }
-    clearTimeout(saveT); saveT = setTimeout(putDraft, 500);
-    drawFacts();
+    scheduleSave(); drawFacts();
+  }
+  function scheduleSave() {
+    if (!S || (!live() && !after())) return;
+    try { localStorage.setItem(recoveryKey(), JSON.stringify({ tag:syncTag(), draft:currentDraft() })); } catch {}
+    clearTimeout(saveT);
+    saveT = setTimeout(putDraft, 0);
   }
   function putDraft() {
-    return fetch(API + 'draft', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(D) })
-      .then(r => { if (!r.ok) throw 0; saved = { st: 'ok', at: hhmm() }; }, () => { saved = { st: 'fail', at: '' }; }).then(drawSaved);
+    clearTimeout(saveT);
+    if (saving) return saving;
+    saving = flush().finally(() => {
+      saving = null;
+      if (refreshPending && !sending) { refreshPending = false; refreshDraft(); }
+    });
+    return saving;
   }
+  async function flush() {
+    try {
+      while ((live() || after()) && differs()) {
+        const tag = syncTag(), next = cloneDraft(currentDraft());
+        const res = await fetch(API + 'draft', { method:'PUT', headers:{ 'content-type':'application/json' },
+          body:JSON.stringify({ ...next, _sync:tag }) });
+        const data = await res.json();
+        if (!matches(tag)) return false;
+        if (data.stale) { await receive(data.state); if (matches(tag) && S.draftVersion === tag.version) return false; continue; }
+        if (!res.ok) throw Error();
+        S.draftVersion = data.version; base = next;
+        try {
+          const rec = read(recoveryKey());
+          if (JSON.stringify(rec.draft) === JSON.stringify(next)) localStorage.removeItem(recoveryKey());
+        } catch {}
+      }
+      saved = { st:'ok', at:hhmm() }; drawSaved(); return true;
+    } catch { saved = { st:'fail', at:'' }; drawSaved(); return false; }
+  }
+  async function refreshDraft() {
+    if (saving || sending) { refreshPending = true; return; }
+    const tag = syncTag();
+    try {
+      const state = await (await fetch(API + 'state')).json();
+      if (saving || sending) { refreshPending = true; return; }
+      if (matches(tag)) receive(state);
+    } catch { /* SSE reconnect loads the latest version */ }
+  }
+  window.addEventListener('pagehide', () => {
+    if (!S || !differs() || (!live() && !after())) return;
+    fetch(API + 'draft', { method:'PUT', keepalive:true, headers:{'content-type':'application/json'},
+      body:JSON.stringify({ ...currentDraft(), _sync:syncTag() }) }).catch(() => {});
+  });
   function drawSaved() {
     const el = panel.querySelector('.saved'); if (!el) return;
     el.className = 'saved ' + saved.st;
@@ -283,22 +379,51 @@
 
   /* ---------- страница макета во фрейме ---------- */
   const fwin = () => frame.contentWindow, fdoc = () => frame.contentDocument;
-  const norm = view => { const u = new URL(view || '', location.origin + '/'); return u.pathname.slice(1) + u.search + u.hash; };
-  function loc() { try { const l = fwin().location; return l.pathname.slice(1) + l.search + l.hash; } catch { return ''; } }
+  const norm = view => { const u = new URL(view || '', location.origin + '/'); return u.pathname.slice(1) + u.search + u.hash || '/'; };
+  function loc() { try { const l = fwin().location; return l.pathname.slice(1) + l.search + l.hash || '/'; } catch { return ''; } }
   /* после перехода место ищем, пока страница его не нарисует: работающее приложение достраивает экран уже после загрузки */
   let scrollAfterLoad = false, seekUntil = 0;
   function show(view) {
     if (!view || loc() === norm(view)) return false;
+    if (!fdoc()) { frame.src = new URL(view, location.origin + '/').href; scrollAfterLoad = true; return true; }
     const u = new URL(view, location.origin + '/'), l = fwin().location;
     scrollAfterLoad = true;
     /* тот же файл с другим хвостом: страница перечитывается, чтобы вариант точно применился */
     if (l.pathname === u.pathname && l.search === u.search) { fwin().history.replaceState(null, '', u.href); l.reload(); } else l.replace(u.href);
     return true;
   }
-  let watcher = null;
+  // Only wrap links to the same product. Keep downloads, ordinary navigation
+  // and external destinations in the hands of the browser.
+  function panelLink(raw) {
+    if (!raw) return null;
+    const dest = new URL(raw, fdoc().baseURI);
+    if (![location.origin, S.origin].includes(dest.origin) || dest.pathname.startsWith('/__review')) return null;
+    const url = new URL('/__review/', location.origin);
+    url.searchParams.set('view', dest.pathname + dest.search + dest.hash);
+    return url.href;
+  }
+  function newTab(e) {
+    const link = e.target.closest?.('a[href]');
+    if (!link || link.hasAttribute('download') || e.defaultPrevented || e.button > 1 || e.altKey) return;
+    if (link.target !== '_blank' && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.button !== 1) return;
+    const url = panelLink(link.href);
+    if (url) { e.preventDefault(); window.open(url, '_blank', 'noopener'); }
+  }
+  let watcher = null, lastView = '', openedAt = new URLSearchParams(location.search).get('view');
+  if (openedAt && (!/^\/(?![\/\\])/.test(openedAt) || openedAt.startsWith('/__review'))) openedAt = null;
+
   frame.addEventListener('load', () => {
     try {
+      fwin().addEventListener('pointerdown', clearSpotlight, true);
+      fwin().addEventListener('keydown', clearSpotlight, true);
       fwin().addEventListener('keydown', onKey, true);
+      fwin().addEventListener('click', newTab);
+      fwin().addEventListener('auxclick', newTab);
+      const child = fwin(), open = child.open.bind(child);
+      child.open = (url, target, features) => {
+        const panel = (!target || target === '_blank') && panelLink(url);
+        return open(panel || url, target, features);
+      };
       watcher?.disconnect(); watcher = new MutationObserver(() => { dirty = true; });
       watcher.observe(fdoc().documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'hidden', 'style'] });
       fwin().addEventListener('scroll', () => { dirty = true; }, true);
@@ -311,6 +436,8 @@
 
   /* место в макете: путь к элементу, его текст, прямоугольник в координатах этой страницы */
   function pathOf(el) {
+    if (el === fdoc().body) return 'body';
+    if (el === fdoc().documentElement) return 'html';
     const parts = [];
     while (el && el.nodeType === 1 && el !== fdoc().body && el !== fdoc().documentElement) {
       if (el.id) { parts.unshift('#' + CSS.escape(el.id)); break; }
@@ -360,11 +487,43 @@
     }
     return r;
   }
+  const modalOf = el => el.closest('dialog,[role="dialog"],[aria-modal="true"],[popover]');
+  function contextOf(el, rect) {
+    const scroll = [], details = [], w = fwin();
+    for (let p = el; p && p !== fdoc().body; p = p.parentElement) {
+      if (p.scrollHeight > p.clientHeight || p.scrollWidth > p.clientWidth) scroll.push([pathOf(p),p.scrollLeft,p.scrollTop]);
+      if (p.matches('details[open]')) details.push(pathOf(p));
+    }
+    const modal = modalOf(el);
+    return { width:w.innerWidth, height:w.innerHeight, x:w.scrollX, y:w.scrollY, scroll, details,
+      modal:modal && pathOf(modal), device:UI.device, env:env(), rect };
+  }
+  function areaAnchor(n) {
+    const el = n.context ? fdoc()?.querySelector(n.path) : find(n.path);
+    if (!el || !n.context) return el;
+    const modal = n.context.modal;
+    if (modal && !el.closest(modal)?.getClientRects().length) return null;
+    return el;
+  }
+  function restore(n) {
+    const c = n.context;
+    if (!c || loc() !== n.view) return;
+    if (UI.device !== c.device || JSON.stringify(env()) !== JSON.stringify(c.env)) {
+      UI.device = c.device; UI.env = c.env; layout();
+    }
+    for (const path of c.details) {
+      const el = find(path);
+      if (el?.matches('details')) el.open = true;
+    }
+    fwin().scrollTo({ left:c.x, top:c.y, behavior:'instant' });
+    for (const [path,x,y] of c.scroll) find(path)?.scrollTo({left:x, top:y, behavior:'instant'});
+  }
   function noteRect(n) {
     /* комментарий прошлого круга: его места может уже не быть, тогда метка встаёт на блок, в котором оно было */
-    const exact = find(n.path), el = exact || (n.old ? find(n.path, true) : null); if (!el) return null;
+    const exact = areaAnchor(n), el = exact || (n.old && !n.context?.modal ? find(n.path, true) : null); if (!el) return null;
     if (!exact) { const b = el.getBoundingClientRect(); return inter({ l: b.left, t: b.top, r: b.right, b: b.bottom }, clipOf(el)); }
     let a = el.getBoundingClientRect();
+    if ((!a.width && !a.height && el !== fdoc().body) || fwin().getComputedStyle(el).visibility === 'hidden') return null;
     /* правка текста: метка встаёт у самих слов, а не у края широкого блока */
     if (n.kind === 'text') { const range = fdoc().createRange(); range.selectNodeContents(el); const t = range.getBoundingClientRect(); if (t.width) a = t; }
     const r = n.box ? { l: a.left + n.box.dx, t: a.top + n.box.dy, r: a.left + n.box.dx + n.box.w, b: a.top + n.box.dy + n.box.h } : { l: a.left, t: a.top, r: a.right, b: a.bottom };
@@ -396,22 +555,34 @@
   /* место открытой строки на странице: рамка агента, иначе метка комментария, на который он отвечает */
   function placeEl(exact) {
     const item = curItem(); if (!item) return null;
-    if (cur.kind === 'n') return find(item.path);
-    const olds = cur.kind === 'r' ? [item.to] : cur.kind === 'q' ? reOf(item) : [];
+    if (cur.kind === 'n') return (item.view || '/') === loc() ? areaAnchor(item) : null;
+    if (norm(preview || viewOf(cur.kind, item) || S.entry) !== loc()) return null;
+    const olds = cur.kind === 'r' ? replyIds(item) : cur.kind === 'q' ? reOf(item) : [];
     return (areasOf(item)[0] || [])[0] || olds.map(id => find((oldNote(id) || {}).path, !exact)).find(Boolean) || null;
   }
   function scrollToCur(exact) {
-    try { const el = placeEl(exact); if (el) reveal(el, matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'); return !!el; } catch { return false; /* другая страница макета */ }
+    try {
+      const item = curItem(), note = cur?.kind === 'n' ? item : null;
+      if (note?.context && (!note.context.modal || areaAnchor(note))) restore(note);
+      const el = placeEl(exact);
+      if (!el || !el.getClientRects().length) return false;
+      reveal(el, note?.box);
+      if (note && spotlight?.pending === (note.uid || note.id)) highlightArea(note);
+      return true;
+    } catch { return false; }
   }
-  /* показать место: крутится только ближайшая прокручиваемая область макета, а не вся его страница */
-  function reveal(el, behavior) {
-    const w = fwin(), r = el.getBoundingClientRect();
+  // Center the actual rectangle, not its (possibly very tall) anchor. Each
+  // outer scroll container sees the new coordinates from the inner one.
+  function reveal(el, box) {
+    const w = fwin();
     for (let p = el.parentElement; p; p = p.parentElement) {
       const root = p === fdoc().documentElement, cs = w.getComputedStyle(p);
-      if (!(root ? cs.overflowY !== 'hidden' : /(auto|scroll)/.test(cs.overflowY)) || p.scrollHeight <= p.clientHeight + 1) continue;
-      const b = root ? { top: 0, height: w.innerHeight } : p.getBoundingClientRect();
-      if (r.top >= b.top + 8 && r.bottom <= b.top + b.height - 8) return;
-      return (root ? w : p).scrollBy({ top: r.top + r.height / 2 - (b.top + b.height / 2), behavior });
+      const a = el.getBoundingClientRect(), b = root ? {top:0,left:0,width:w.innerWidth,height:w.innerHeight} : p.getBoundingClientRect();
+      const dx = box?.dx || 0, dy = box?.dy || 0, width = box?.w || a.width, height = box?.h || a.height;
+      const delta = (pos,size,max) => pos >= 0 && pos + size <= max ? 0 : pos + (size-max)/2;
+      const top = root || /(auto|scroll)/.test(cs.overflowY) ? delta(a.top+dy-b.top,height,b.height) : 0;
+      const left = root || /(auto|scroll)/.test(cs.overflowX) ? delta(a.left+dx-b.left,width,b.width) : 0;
+      if (top || left) (root ? w : p).scrollBy({ top,left,behavior:'instant' });
     }
   }
 
@@ -426,17 +597,21 @@
     if (!S) return;
     try {
       const item = curItem(), here = loc();
-      if (item && UI.frames && (cur.kind === 'q' || cur.kind === 'c' || (cur.kind === 'r' && item.areas))) {
+      const expected = item && (preview || viewOf(cur.kind, item) || S.entry || '/');
+      const onView = !!expected && here === norm(expected);
+      if (onView && UI.frames && (cur.kind === 'q' || cur.kind === 'c' || (cur.kind === 'r' && item.areas))) {
         cache.rings = areasOf(item); cache.tag = cur.kind === 'q' ? String(Q().indexOf(item) + 1) : '';
       }
       /* янтарные метки — только комментарии этого круга. Комментарий прошлого круга уже отправлен: в ответе и в вопросе по нему
          место показывает агент, синей рамкой. Своих рамок агент не дал или их нет на странице — синяя рамка встаёт туда, где был комментарий */
-      cache.notes = D.notes.filter(n => n.view === here);
-      const onView = !!item && here === norm(viewOf(cur.kind, item) || here);
-      if (item && UI.frames && !cache.rings.length && (cur.kind === 'r' || cur.kind === 'q'))
-        cache.spots = (cur.kind === 'r' ? [item.to] : reOf(item)).map(oldNote).filter(n => n && n.path && (n.view === here || onView)).map(n => Object.assign({ old: true }, n));
+      cache.notes = D.notes.filter(n => (n.view || '/') === here);
+      if (onView && UI.frames && !cache.rings.length && (cur.kind === 'r' || cur.kind === 'q'))
+        cache.spots = (cur.kind === 'r' ? replyIds(item) : reOf(item)).map(oldNote).filter(n => n && n.path && (n.view || '/') === here).map(n => Object.assign({ old: true }, n));
       /* агент назвал место, а на его странице такого нет: агент узнает из ответов, а строка в карточке скажет об этом, если показать нечего */
-      const want = item && cur.kind !== 'n' && (item.areas || []).length && onView;
+      const want = UI.frames && item && cur.kind !== 'n' && (item.areas || []).length && onView;
+      if (want && cache.rings.length && D.lost?.[cur.kind + ':' + cur.id]?.view === expected && live()) {
+        delete D.lost[cur.kind + ':' + cur.id]; changed();
+      }
       if (want && !cache.rings.length) { if (!lostAt) lostAt = Date.now(); } else lostAt = 0;
       /* пока страница достраивается, годится только само место; блок выше него — когда ждать уже нечего */
       if (seekUntil) { if (Date.now() > seekUntil) { seekUntil = 0; scrollToCur(); } else if (scrollToCur(true)) seekUntil = 0; }
@@ -446,10 +621,21 @@
   function lostSync() {
     const on = !!lostAt && Date.now() - lostAt > 2500, el = panel.querySelector('.it.cur .lost'), tell = on && !cache.spots.some(n => noteRectSafe(n));
     if (el && el.hidden === tell) el.hidden = !tell;
-    if (on && cur && live()) { const key = cur.kind + ':' + cur.id, box = D.lost || (D.lost = {}); if (!box[key]) { const item = curItem(); box[key] = { view: viewOf(cur.kind, item) || '', areas: item.areas, title: item.title || item.to || '' }; changed(); } }
+    if (on && cur && live()) { const key = cur.kind + ':' + cur.id, box = D.lost || (D.lost = {}); if (!box[key]) { const item = curItem(); box[key] = { view: preview || viewOf(cur.kind, item) || S.entry || '/', areas: item.areas, title: item.title || item.to || '' }; changed(); } }
   }
   function noteRectSafe(n) { try { return noteRect(n); } catch { return null; } }
+  // Only an explicit jump to an area briefly reveals its outline.
+  let spotlight = null;
+  function clearSpotlight() { spotlight = null; }
+  function highlightArea(n) {
+    spotlight = n?.kind === 'area' ? { key: n.uid || n.id, until: performance.now() + 1500 } : null;
+  }
   function tick() {
+    if (S && lastView !== loc()) {
+      lastView = loc(); dirty = true; lostAt = 0;
+      if (picking && picking.view && picking.view !== lastView) { closeComposer(); toast(t('stale_area')); }
+      if (lastView) { reapplyText(); draw(); }
+    }
     if (seekUntil && Date.now() > seekUntil) dirty = true;
     if (dirty) recache();
     lostSync();
@@ -461,7 +647,8 @@
         const c = c0 && inter(c0, edge); if (!c) return;
         const el = ringEls[used] || (ringEls[used] = Object.assign(mark('ring'), { innerHTML: '<span class="tag"></span>' }));
         const o = out(c, 4); put(el, o); el.hidden = false;
-        el.firstChild.textContent = cache.tag; el.firstChild.hidden = !cache.tag || used > 0;
+        if (el.firstChild.textContent !== cache.tag) el.firstChild.textContent = cache.tag;
+        el.firstChild.hidden = !cache.tag || used > 0;
         el.classList.toggle('in', o.t < 30);
         used++;
       };
@@ -473,13 +660,25 @@
         const k = noteEls[n.id] || (noteEls[n.id] = { pin: Object.assign(document.createElement('button'), { type: 'button', className: 'pin' }), box: mark('box') });
         if (!k.pin.isConnected) pinsEl.append(k.pin);
         const o = out(c), on = !picking && cur && cur.id === n.id;
-        seen[n.id] = 1; k.pin.hidden = false; k.pin.dataset.id = n.id; k.pin.textContent = n.n; k.pin.classList.toggle('cur', !!on);
-        k.pin.setAttribute('aria-label', t('note_n', { n: n.n }));
+        seen[n.id] = 1;
+        if (k.pin.hidden) k.pin.hidden = false;
+        if (k.pin.dataset.id !== n.id) k.pin.dataset.id = n.id;
+        if (k.pin.textContent !== String(n.n)) k.pin.textContent = n.n;
+        k.pin.classList.toggle('cur', !!on);
+        const label = t('note_n', { n: n.n });
+        if (k.pin.getAttribute('aria-label') !== label) k.pin.setAttribute('aria-label', label);
         put(k.pin, pinAt(o));
-        k.box.hidden = n.kind === 'pin' && !on; k.box.className = (n.kind === 'area' ? 'box' : n.kind === 'text' ? 'edit' : 'hov') + (on ? ' cur' : '');
+        const hide = n.kind === 'area'
+          ? !(on && spotlight?.key === (n.uid || n.id) && performance.now() < spotlight.until)
+          : n.kind === 'pin' && !on;
+        if (k.box.hidden !== hide) k.box.hidden = hide;
+        const cls = (n.kind === 'area' ? 'box' : n.kind === 'text' ? 'edit' : 'hov') + (on ? ' cur' : '');
+        if (k.box.className !== cls) k.box.className = cls;
         if (!k.box.hidden) put(k.box, out(c, n.kind === 'area' ? 0 : 2));
       }
-      for (const id in noteEls) if (!seen[id]) { noteEls[id].pin.hidden = true; noteEls[id].box.hidden = true; }
+      for (const id in noteEls) if (!seen[id] && !noteEls[id].pin.hidden) {
+        noteEls[id].pin.hidden = true; noteEls[id].box.hidden = true;
+      }
       /* место, к которому человек пишет заметку прямо сейчас: рамка и номер будущей заметки сразу на нём */
       const pr = picking ? pickRect() : null, area = !!(picking && picking.box);
       const hr = picking ? (area ? null : editing ? pickRect(true) : pr) : hovEl && hovEl.isConnected ? inter(rectOf([hovEl]) || { l: 0, t: 0, r: 0, b: 0 }, clipOf(hovEl)) : null;
@@ -515,7 +714,8 @@
   }
   function setTool(next) {
     if (!canMark() && next !== 'look') return;
-    tool = next; hovEl = null; closeComposer();
+    if (next !== 'look' && !fdoc()) return toast(t('frame_foreign'));
+    clearSpotlight(); tool = next; hovEl = null; closeComposer();
     capture.hidden = tool === 'look'; capture.className = 'capture' + (tool === 'text' ? ' text' : '');
     draw();
   }
@@ -533,13 +733,16 @@
   });
   capture.addEventListener('pointerleave', () => { hovEl = null; });
   capture.addEventListener('pointerdown', e => { if (tool === 'area' && e.button === 0) { closeComposer(); dragFrom = toFrame(e); try { capture.setPointerCapture(e.pointerId); } catch { /* указатель уже отпущен */ } } });
+  capture.addEventListener('pointercancel', () => { dragFrom = null; drag.hidden = true; });
   capture.addEventListener('pointerup', e => {
     if (!dragFrom) return;
-    const r = dragFrom.rect; dragFrom = null; drag.hidden = true;
+    const r = dragFrom.rect && inter(dragFrom.rect, {l:0,t:0,r:fwin().innerWidth,b:fwin().innerHeight}); dragFrom = null; drag.hidden = true;
     if (!r || r.r - r.l < 8 || r.b - r.t < 8) return;
     /* область держится за самый глубокий элемент, который её целиком содержит: так рамка едет вместе с прокруткой */
     let el = fdoc().elementFromPoint((r.l + r.r) / 2, (r.t + r.b) / 2) || fdoc().body;
-    for (; el.parentElement && el !== fdoc().body; el = el.parentElement) { const b = el.getBoundingClientRect(); if (b.left <= r.l && b.top <= r.t && b.right >= r.r && b.bottom >= r.b) break; }
+    // A margin around a dialog belongs to that dialog, even outside its edges.
+    const modal = modalOf(el);
+    for (; el.parentElement && el !== fdoc().body && el !== modal; el = el.parentElement) { const b = el.getBoundingClientRect(); if (b.left <= r.l && b.top <= r.t && b.right >= r.r && b.bottom >= r.b) break; }
     const a = el.getBoundingClientRect();
     openComposer({ kind: 'area', el, box: { dx: Math.round(r.l - a.left), dy: Math.round(r.t - a.top), w: Math.round(r.r - r.l), h: Math.round(r.b - r.t) }, rect: r });
   });
@@ -555,7 +758,11 @@
   }, { passive: true });
 
   function openComposer(target) {
-    picking = target; hovEl = null;
+    picking = { ...target, view:loc() }; hovEl = null;
+    if (target.kind === 'area') {
+      picking.context = contextOf(target.el, target.rect);
+      picking.png = renderShot(target.rect);
+    }
     const quote = target.kind === 'pin' ? textOf(target.el) : '';
     composer.innerHTML = (quote ? `<blockquote class="qt">${esc(quote)}</blockquote>` : '') +
       `<textarea class="fld" rows="3" placeholder="${target.kind === 'area' ? t('ph_area') : t('ph_pin')}" aria-label="${t('comment')}"></textarea>` +
@@ -578,21 +785,79 @@
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
       const text = composer.querySelector('textarea').value.trim(); if (!text) return;
+      if (!picking?.el.isConnected || picking.view !== loc() || picking.el.ownerDocument !== fdoc()) {
+        closeComposer(); return toast(t('stale_area'));
+      }
       const pk = picking, note = addNote({ kind: pk.kind, path: pathOf(pk.el), quote: pk.kind === 'pin' ? textOf(pk.el) : '', comment: text, box: pk.box });
-      closeComposer(); cur = { kind: 'n', id: note.id }; changed(); draw(); toast(t('note_saved', { n: note.n }));
+      if (pk.png) { note.context = pk.context; attachShot(note, pk.png); }
+      seekUntil = 0; scrollAfterLoad = false;
+      cur = { kind: 'n', id: note.id }; changed();
+      if (pk.kind === 'area') setTool('look');
+      else { closeComposer(); draw(); }
+      showComment();
+      toast(t('note_saved', { n: note.n }));
     }
   });
   /* номер новой заметки выше всех, что на виду: своих, прошлого круга и тех, на которые агент отвечает в этом */
-  const nextN = () => Math.max(0, ...D.notes.map(x => x.n), ...((S.previous && S.previous.notes) || []).map(x => x.n), ...S.brief.replies.map(r => +(/^n(\d+)$/.exec(r.to) || [])[1] || 0)) + 1;
+  const nextN = () => Math.max(0, ...D.notes.map(x => x.n), ...((S.previous && S.previous.notes) || []).map(x => x.n), ...S.brief.replies.flatMap(replyIds).map(id => +(/^n(\d+)$/.exec(id) || [])[1] || 0)) + 1;
   function addNote(fields) {
     const n = nextN();
-    const note = Object.assign({ id: 'n' + n, n, view: loc(), device: deviceText(), at: new Date().toISOString() }, fields);
+    const note = Object.assign({ uid:crypto.randomUUID(), id: 'n' + n, n, view: loc(), device: deviceText(), at: new Date().toISOString() }, fields);
     if (!live()) note.add = true;
     D.notes.push(note); dirty = true; return note;
   }
+  const capturing = new Set();
+  function renderShot(rect) {
+    const meta = {};
+    return Promise.race([
+      snapshot(fdoc(), rect, meta).then(png => ({png, method:meta.method})),
+      new Promise(resolve => setTimeout(resolve, 6000, null))
+    ]).catch(() => null);
+  }
+  async function attachShot(note, image) {
+    const uid = note.uid;
+    capturing.add(uid);
+    try {
+      const {png, method} = await image || {};
+      if (!png) throw Error();
+      const res = await fetch(API + 'shot', {method:'POST', headers:{'content-type':'application/json'},
+        body:JSON.stringify({png}), signal:AbortSignal.timeout(6000)});
+      if (!res.ok) throw Error();
+      const {file} = await res.json();
+      const n = D.notes.find(x => x.uid === uid);
+      if (n && mine(n)) { n.shot = file; n.shotMethod = method; changed(); }
+    } catch {
+      if (D.notes.some(n => n.uid === uid)) toast(t('shot_failed'),5000);
+    } finally {
+      capturing.delete(uid);
+      if (cur?.kind === 'n' && curItem()?.uid === uid) {
+        draw();
+        showComment();
+      }
+    }
+  }
+  function showComment() {
+    const card = panel.querySelector('.it.nt.cur');
+    if (!card) return;
+    const revealCard = () => card.scrollIntoView({block:'nearest'});
+    revealCard();
+    // Image dimensions only become available after the local PNG loads.
+    const img = card.querySelector('.shot img');
+    if (img && !img.complete) img.addEventListener('load', revealCard, {once:true});
+  }
+  function shotHtml(n) {
+    if (!n.context) return '';
+    if (capturing.has(n.uid)) return '<p class="rp-n">' + t('capture_wait') + '</p>';
+    if (!n.shot) return '<div class="shot"><p>' + t('shot_failed') + '</p>' + (mine(n) ?
+      '<button data-act="retry-shot" data-id="' + esc(n.id) + '">' + t('retry_shot') + '</button>' : '') + '</div>';
+    const link = API + 'shot?file=' + encodeURIComponent(n.shot);
+    const hint = n.shotMethod === 'browser' ? '' : '<p>' + t('shot_approx') + '</p>';
+    return '<div class="shot">' + hint + '<a target="_blank" rel="noopener" href="' +
+      link + '" data-act="shot" aria-label="' + t('shot_open') + '"><img src="' + link + '" alt="' + t('shot_alt') + '"></a></div>';
+  }
   const flat = text => String(text || '').replace(/\s+/g, ' ').trim();
   function startEdit(el) {
-    const path = pathOf(el), was = D.notes.find(n => mine(n) && n.kind === 'text' && n.path === path && n.view === loc());
+    const path = pathOf(el), was = D.notes.find(n => mine(n) && n.kind === 'text' && n.path === path && (n.view || '/') === loc());
     editing = { el, html: el.innerHTML, before: was ? was.before : flat(el.innerText), was };
     capture.hidden = true; hovEl = null; picking = { el };
     el.setAttribute('contenteditable', 'plaintext-only'); if (el.contentEditable !== 'plaintext-only') el.setAttribute('contenteditable', 'true');
@@ -614,11 +879,11 @@
   /* после перезагрузки макета правки текста человека снова видны на своих местах */
   function reapplyText() {
     if (!S) return;
-    try { for (const n of D.notes) if (n.kind === 'text' && n.view === loc()) { const el = find(n.path); if (el && !el.children.length && flat(el.innerText) === flat(n.before)) el.textContent = n.after; } } catch { /* другая страница */ }
+    try { for (const n of D.notes) if (n.kind === 'text' && (n.view || '/') === loc()) { const el = find(n.path); if (el && !el.children.length && flat(el.innerText) === flat(n.before)) el.textContent = n.after; } } catch { /* другая страница */ }
   }
   function removeNote(id) {
     const n = D.notes.find(x => x.id === id); if (!n || !mine(n)) return;
-    if (n.kind === 'text' && n.view === loc()) { const el = find(n.path); if (el && !el.children.length) el.textContent = n.before; else fwin().location.reload(); }
+    if (n.kind === 'text' && (n.view || '/') === loc()) { const el = find(n.path); if (el && !el.children.length) el.textContent = n.before; else fwin().location.reload(); }
     D.notes = D.notes.filter(x => x.id !== id); if (cur && cur.id === id) cur = null;
     dirty = true; changed(); draw();
   }
@@ -626,13 +891,13 @@
     const pin = e.target.closest('.pin'); if (!pin) return;
     const id = pin.dataset.id, old = !D.notes.some(n => n.id === id);
     if (old) {
-      const i = S.brief.replies.findIndex(r => r.to === id); if (i < 0) return;
+      const i = S.brief.replies.findIndex(r => replyIds(r).includes(id)); if (i < 0) return;
       if (cur && cur.kind === 'r' && cur.id === i) return collapse();
       if (!UI.open) { UI.open = true; keepUI(); layout(); }
       return go('r', i, true);
     }
     if (!UI.open) { UI.open = true; keepUI(); layout(); }
-    cur = { kind: 'n', id }; draw();
+    cur = { kind: 'n', id }; highlightArea(curItem()); draw(); showComment();
     const field = panel.querySelector('.it.cur textarea'); if (field && !field.readOnly) field.focus();
   });
 
@@ -651,19 +916,22 @@
   }
   function viewOf(kind, item) {
     if (kind === 'q') { const a = D.answers[item.id], o = a && a.choice != null ? item.options[a.choice] : null; return (o && o.view) || item.view; }
-    if (kind === 'r') return item.view || (oldNote(item.to) || {}).view;
+    if (kind === 'n') return item.view || '/';
+    if (kind === 'r') return item.view || replyIds(item).map(oldNote).find(n => n?.view)?.view;
     return item.view;
   }
   /* свернуть открытую строку: подсветка места на макете гаснет вместе с ней */
   function collapse() {
-    cur = null; preview = ''; dirty = true; draw();
+    clearSpotlight(); cur = null; preview = ''; dirty = true; draw();
   }
   function go(kind, id, keepScroll) {
-    cur = { kind, id }; preview = '';
+    clearSpotlight(); cur = { kind, id }; preview = '';
     const item = curItem(); if (!item) { cur = null; return draw(); }
-    const moved = show(viewOf(kind, item));
+    if (kind === 'n' && item.kind === 'area') spotlight = { pending: item.uid || item.id };
+    const moved = show(viewOf(kind, item) || (item.areas?.length && (S.entry || '/')));
     dirty = true; draw();
-    if (!moved && !keepScroll) scrollToCur();
+    if (!moved && !keepScroll && !scrollToCur() && kind === 'n') seekUntil = Date.now() + 2500;
+    if (kind === 'n') return showComment();
     panel.querySelector('.it.cur, .step[aria-current="true"]')?.scrollIntoView({ block: 'nearest' });
   }
   /* вопросов много: список можно сузить до тех, что без ответа; открытый вопрос остаётся на месте и после ответа */
@@ -736,7 +1004,7 @@
     return head + '<div class="rp-h">' + num + `<b>${t('note_' + n.kind)}</b><span class="grow"></span>` +
       (mine(n) ? `<button type="button" class="ib sm" data-act="del" data-id="${esc(n.id)}" aria-label="${t('note_delete', { n: n.n })}" data-tip="${t('delete')}">${I('trash')}</button>` : '') + '</div><div class="rp-b">' +
       (place ? `<p class="nt-w">${I(icon)}<span>${esc(place)}</span></p>` : '') + (diff ? `<p class="diff">${diff}</p>` : '') +
-      (mine(n) || n.comment ? `<textarea class="fld bare" rows="1" data-in="nc" data-id="${esc(n.id)}" placeholder="${n.kind === 'text' ? t('ph_text_note') : t('comment')}" aria-label="${t('note_n', { n: n.n })}"${mine(n) ? '' : ' readonly'}>${esc(n.comment || '')}</textarea>` : '') +
+      shotHtml(n) + (mine(n) || n.comment ? `<textarea class="fld bare" rows="1" data-in="nc" data-id="${esc(n.id)}" placeholder="${n.kind === 'text' ? t('ph_text_note') : t('comment')}" aria-label="${t('note_n', { n: n.n })}"${mine(n) ? '' : ' readonly'}>${esc(n.comment || '')}</textarea>` : '') +
       '</div></article>';
   }
   /* знаки агентов: из открытого набора Simple Icons (CC0); сами знаки принадлежат своим компаниям, здесь они только подписывают, чей это ответ */
@@ -790,7 +1058,16 @@
     if (!on) return head + SX[state === 'idle' ? 'todo' : state] + `<p class="rp-a">${lab ? `<b>${lab}</b>` : ''}${esc(r ? r.text || t('reply_done') : c.title)}</p>${num}` +
       (said ? `<p class="rp-own">${I('back')}<span>${esc(said)}</span></p>` : '') + '</article>';
     const ask = r && r.state === 'question' ? 'reply_to_agent' : 'ph_see', [cls, text] = walkBtn(!!said, at === all - 1), LOST = LOST_HTML();
-    return head + (r ? `<div class="rp-h">${num}<b>${t('you')}</b></div><div class="rp-b"><div class="rp-me">${mineHtml(old, 'r:' + r.to, 3, r.title || r.to)}</div>` +
+    const comments = r && replyIds(r).map(id => {
+      const note = oldNote(id) || {};
+      const badge = note.item ? mk('q old',note.item) : note.n ? mk('n',note.n) : '';
+      return '<div class="rp-h">' + badge + '<b>' + t('you') + '</b></div><div class="rp-me">' +
+        mineHtml(note,'r:' + id, r.also?.length ? 2 : 3, r.title || id) + '</div>';
+    });
+    const extra = r && comments.length > 1 ? '<details class="related"' +
+      (replyIds(r).some(id => fullAt === 'r:' + id) ? ' open' : '') + '><summary>' +
+      t('also_related', {n:comments.length - 1}) + '</summary>' + comments.slice(1).join('') + '</details>' : '';
+    return head + (r ? '<div class="rp-b">' + comments[0] + extra +
         `<div class="rp-h ag">${agentGlyph()}<b>${esc(S.agent || t('agent'))}</b>${lab ? `<span class="lab">${lab}</span>` : ''}</div><p class="rp-t">${esc(r.text || t('reply_done'))}</p>`
       : `<div class="rp-h own">${agentGlyph()}<b>${esc(c.title)}</b></div><div class="rp-b">` + (c.note ? `<p class="rp-n">${esc(c.note)}</p>` : '')) +
       LOST + (live() || said ? `<textarea class="fld" rows="1" data-in="${r ? 'rc' : 'cc'}" data-id="${r ? esc(r.to) : 'c' + (i + 1)}" placeholder="${t(ask)}" aria-label="${t(r && r.state === 'question' ? ask : 'see_comment')}"${live() ? '' : ' readonly'}>${esc(raw)}</textarea>` : '') +
@@ -819,8 +1096,9 @@
     if (gone === 'closed') return `<footer class="pf"><div class="work"><div class="work-h">${I('done')}${S.status === 'approved' ? t('accepted_at', { time: hhmm((S.sent || {}).sentAt) }) : t('closed_head')}</div><small>${t('closed_sub')}</small></div></footer>`;
     const lost = gone === 'lost' ? `<div class="work lost"><div class="work-h">${I('warn')}${t('lost_head')}</div><small>${t('lost_sub')}</small></div>` : '';
     if (lost && after()) return `<footer class="pf">${lost}</footer>`;
-    /* агент закончил или человек принял: кольцо не крутится, но поле остаётся, можно дописать, и ревью снова уйдёт агенту */
-    if (S.status === 'approved' || (S.status === 'working' && S.finished)) {
+    /* После принятия досылки закрыты, даже пока агент ещё забирает ответ. */
+    if (S.status === 'approved') return '<footer class="pf"><div class="work"><div class="work-h">' + I('done') + t('accepted') + '</div><small>' + t('approved_sub') + '</small></div></footer>';
+    if (S.status === 'working' && S.finished) {
       return `<footer class="pf wk"><div class="work fin"><div class="work-h">${I('done')}${S.status === 'approved' ? t('accepted_at', { time: hhmm((S.sent || {}).sentAt) }) : t('agent_done')}</div><small>${t(S.status === 'approved' ? 'approved_sub' : 'done_sub')}</small></div>` +
         `<div class="cmp"><textarea class="fld bare" rows="1" data-in="xt" placeholder="${t('ph_more')}" aria-label="${t('extra_send')}">${esc(X.text)}</textarea>` +
         `<div class="row"><span class="xn"></span><span class="grow"></span><button type="button" class="arr" data-act="extra" aria-label="${t('extra_send')}" data-tip="${t('extra_send')}" data-key="⌘↵">${I('send')}</button></div></div></footer>`;
@@ -840,7 +1118,7 @@
     return `<footer class="pf">${hintHtml()}${lost}<div class="cmp"><textarea class="fld bare" rows="1" data-in="overall" placeholder="${t('ph_overall')}" aria-label="${t('overall_comment')}">${esc(D.overall)}</textarea>` +
       `<div class="row"><span class="stat"></span><span class="saved" role="status"></span><span class="grow"></span>` +
       `<button type="button" class="vsel" data-act="verdict" aria-haspopup="menu" aria-expanded="false" data-v="${v}" aria-label="${t('other_verdict')}">${t('vs_' + v)}${I('chev')}</button>` +
-      `<button type="button" class="arr" data-act="send" data-v="${v}" aria-label="${label}" data-tip="${label}" data-key="⌘↵">${I(VERDICT_ICON[v])}</button></div></div></footer>`;
+      `<button type="button" class="arr${waiting(v) ? ' wait' : ''}" data-act="send" data-v="${v}" aria-label="${label}" data-tip="${label}" data-key="⌘↵">${I(VERDICT_ICON[v])}</button></div></div></footer>`;
   }
   function draw() {
     if (!S) return;
@@ -884,7 +1162,7 @@
     if (keep) { const el = panel.querySelector(`[data-in="${keep.k}"]` + (keep.id ? `[data-id="${CSS.escape(keep.id)}"]` : '')); if (el) { el.focus({ preventScroll: true }); try { el.setSelectionRange(keep.s, keep.e); } catch { /* не поле */ } } }
     rail.innerHTML = `<button type="button" class="grip" aria-label="${t('grip')}" data-tip="${t('grip_tip')}">${I('grip')}</button><button type="button" class="ib" data-act="fold" aria-label="${t('open_panel')}" data-tip="${t('open_panel')}" data-key="\\">${I(UI.side === 'right' ? 'foldl' : 'foldr')}</button><hr>` + toolsHtml() + framesHtml() +
       `<hr><span class="cnt" aria-label="${t('answered_label')}"><span data-n="q"></span></span><span class="cnt me" aria-label="${t('comments')}">${I('pin')}<span data-n="n"></span></span>` +
-      (S && live() ? (v => `<hr><button type="button" class="arr" data-act="send" data-v="${v}" aria-label="${t('v_' + v)}" data-tip="${t('v_' + v)}" data-key="⌘↵">${I(VERDICT_ICON[v])}</button>`)(verdict()) : '');
+      (S && live() ? (v => `<hr><button type="button" class="arr${waiting(v) ? ' wait' : ''}" data-act="send" data-v="${v}" aria-label="${t('v_' + v)}" data-tip="${t('v_' + v)}" data-key="⌘↵">${I(VERDICT_ICON[v])}</button>`)(verdict()) : '');
     thumbs(); drawFacts(); drawSaved(); drawExtra(); layout();
     document.title = t('title_suffix', { title: title() });
   }
@@ -922,7 +1200,7 @@
     panel.classList.toggle('hinted', !!hint && v === 'approve');
     for (const arr of document.querySelectorAll('.panel .arr[data-act="send"], .rail .arr[data-act="send"]')) {
       if (arr.dataset.v !== v) { arr.dataset.v = v; arr.setAttribute('aria-label', t('v_' + v)); arr.dataset.tip = t('v_' + v); arr.innerHTML = I(VERDICT_ICON[v]); }
-      arr.classList.toggle('wait', done < all && v === 'changes');
+      arr.classList.toggle('wait', waiting(v));
     }
     const rq = rail.querySelector('[data-n="q"]'), rn = rail.querySelector('[data-n="n"]');
     if (rq) rq.textContent = all ? `${done}/${all}` : ''; if (rn) rn.textContent = notes;
@@ -935,11 +1213,15 @@
     const k = b.dataset.act, id = b.dataset.id;
     if (k === 'go') {
       if (e.target.closest('textarea, button:not(.step), .op') && b.classList.contains('it')) return;
+      if (b.classList.contains('nt') && b.classList.contains('cur') && !e.target.closest('.rp-b')) {
+        const note = curItem();
+        if (note && ((note.view || '/') !== loc() || !noteRectSafe(note))) return go('n',note.id);
+      }
       if (b.classList.contains('it') && b.classList.contains('cur')) { if (e.target.closest('.body, .rp-b')) return; return collapse(); }
       if (b.classList.contains('open') && e.target.closest('.body')) return;
       return go(b.dataset.kind, b.dataset.kind === 'c' || b.dataset.kind === 'r' ? +id : id); }
     if (k === 'opt') { const q = Q().find(x => x.id === b.dataset.q); return answer(q, +b.dataset.i); }
-    if (k === 'peek') { const q = Q().find(x => x.id === b.dataset.q); preview = q.options[+b.dataset.i].view; show(preview); dirty = true; return draw(); }
+    if (k === 'peek') { const q = Q().find(x => x.id === b.dataset.q); cur = {kind:'q', id:q.id}; preview = q.options[+b.dataset.i].view; show(preview); dirty = true; return draw(); }
     if (k === 'accept-send') { for (const q of Q()) if (!answered(q)) D.answers[q.id] = Object.assign(D.answers[q.id] || { comment: '' }, { choice: recOf(q), label: q.options[recOf(q)].title }); D.verdict = 'changes'; changed(); closeMenu(); draw(); return send(); }
     if (k === 'w-next') {
       const list = walk(), at = cur ? list.findIndex(([a, i]) => a === cur.kind && i === cur.id) : -1; if (at < 0) return;
@@ -949,6 +1231,15 @@
       return q ? go('q', q.id) : collapse();
     }
     if (k === 'left') { onlyLeft = !onlyLeft; draw(); return panel.querySelector('.sw')?.focus({ preventScroll: true }); }
+    if (k === 'retry-shot') {
+      const n = D.notes.find(x => x.id === id);
+      if (!n || !mine(n) || capturing.has(n.uid)) return;
+      scrollToCur();
+      const rect = n.view === loc() && noteRectSafe(n);
+      if (!rect) return toast(t('shot_restore'));
+      attachShot(n, renderShot(rect));
+      draw(); return;
+    }
     if (k === 'del') return removeNote(id);
     if (k === 'more') { fullAt = fullAt === id ? '' : id; return draw(); }
     if (k === 'toq') { const a = asks()[0], q = Q().find(x => reOf(x).length); return a ? go(...a) : q ? go('q', q.id) : null; }
@@ -958,10 +1249,17 @@
     if (k === 'group') { UI.device = UI.last[b.dataset.group] || DEVICES.find(d => d.group === b.dataset.group).id; keepUI(); draw(); return toast(t('screen_toast', { screen: deviceText() })); }
     if (k === 'menu') return menu(b, viewMenu());
     if (k === 'devices') return menu(b, deviceMenu());
-    if (k === 'verdict') return menu(b, [['changes', 'send'], ['approve', 'done'], ['reject', 'back']].map(([v, ic]) =>
+    if (k === 'verdict') return menu(b, [['changes', 'send'], ['approve', 'done'], ['reject', 'back']].filter(([v]) => v !== 'approve' || canApprove()).map(([v, ic]) =>
       `<button type="button" class="mi" role="menuitemradio" aria-checked="${verdict() === v}" data-act="set-verdict" data-v="${v}">${I(ic)}${t('v_' + v)}${I('check', 'check')}</button>`).join('') + (leftN() ? `<hr><button type="button" class="mi" role="menuitem" data-act="accept-send" data-tip="${t('accept_rec_tip')}">${I('spark')}${t('accept_rec')}<small>${leftN()}</small></button>` : ''));
+    if (k === 'inspect') {
+      closeMenu(); UI.open = true; keepUI(); layout();
+      const next = outstanding()[0];
+      if (next) { go(...next); panel.querySelector('.it.cur .nx')?.focus({preventScroll:true}); }
+      return;
+    }
+    if (k === 'approve-rest') { closeMenu(); return send('approve'); }
     if (k === 'send') return send(false, b);
-    if (k === 'left-send') { closeMenu(); return send(true); }
+    if (k === 'left-send') { closeMenu(); return send('changes'); }
     if (k === 'left-q') { closeMenu(); if (!UI.open) { UI.open = true; keepUI(); draw(); } return nextLeft(); }
     if (k === 'extra') return sendExtra();
     if (k === 'set-verdict') { D.verdict = b.dataset.v; changed(); closeMenu(); return draw(); }
@@ -1107,7 +1405,7 @@
     put(pop, { l: Math.max(8, Math.min(a.right - w, innerWidth - w - 8)), t: y });
     if (!stay) pop.querySelector('button')?.focus();
   }
-  function closeMenu() { if (pop.hidden) return; if (menuFor === 'menu' && chk !== 'busy') chk = null; const wasAsk = pop.classList.contains('ask'); pop.classList.remove('ask'); pop.hidden = true; if (wasAsk) (UI.open ? panel : rail).querySelector('.arr[data-act="send"]')?.focus(); const b = document.querySelector(`[data-act="${menuFor}"][aria-expanded="true"]`); if (b) { b.setAttribute('aria-expanded', 'false'); b.focus(); } menuFor = null; }
+  function closeMenu() { if (pop.hidden) return; if (menuFor === 'menu' && chk !== 'busy') chk = null; const wasAsk = pop.classList.contains('ask'); pop.classList.remove('ask','approve'); pop.hidden = true; if (wasAsk) (UI.open ? panel : rail).querySelector('.arr[data-act="send"]')?.focus(); const b = document.querySelector(`[data-act="${menuFor}"][aria-expanded="true"]`); if (b) { b.setAttribute('aria-expanded', 'false'); b.focus(); } menuFor = null; }
   document.addEventListener('pointerdown', e => { if (!pop.hidden && !pop.contains(e.target) && !e.target.closest(`[data-act="${menuFor}"]`)) closeMenu(); });
 
   /* ---------- подсказки у значков ---------- */
@@ -1132,7 +1430,14 @@
       if (e.key === 'Tab') { const f = [...wn.querySelectorAll('a[href], button:not(:disabled)')], i = f.indexOf(document.activeElement); e.preventDefault(); f[(i + (e.shiftKey ? -1 : 1) + f.length) % f.length].focus(); }
       return;
     }
-    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !composer.contains(t)) { e.preventDefault(); return S && after() ? sendExtra() : send(); }
+    if (pop.classList.contains('ask') && !pop.hidden && e.key === 'Tab') {
+      e.preventDefault();
+      const buttons = [...pop.querySelectorAll('button')];
+      buttons[(buttons.indexOf(t) + (e.shiftKey ? -1 : 1) + buttons.length) % buttons.length]?.focus();
+      return;
+    }
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.isComposing && (panel.contains(t) || rail.contains(t)) && pop.hidden) { e.preventDefault(); return S && after() ? sendExtra() : send(); }
+    if (typing && t.ownerDocument !== document) return;
     if (e.key === 'Escape') {
       if (!pop.hidden) { e.preventDefault(); return closeMenu(); }
       if (!composer.hidden) { e.preventDefault(); return closeComposer(); }
@@ -1159,7 +1464,7 @@
 
   /* ---------- отправка и круги ---------- */
   const leftN = () => live() ? Q().filter(q => !answered(q)).length : 0;
-  let sending = false, carried = false;
+  let sending = false;
   /* вопросы без ответа: не отправлять молча, а спросить всплывашкой у стрелки (в свёрнутой панели — сбоку от неё) */
   function askLeft(anchor, n) {
     const a = anchor || (UI.open ? panel : rail).querySelector('.arr[data-act="send"]');
@@ -1171,66 +1476,94 @@
     if (rail.contains(a)) put(pop, { l: UI.side === 'left' ? r.right + 8 : r.left - w - 8, t: Math.max(8, Math.min(r.top + r.height / 2 - h / 2, innerHeight - h - 8)) });
     pop.querySelector('[data-act="left-send"]').focus();
   }
+  function confirmAll(anchor) {
+    const a = anchor || (UI.open ? panel : rail).querySelector('.arr[data-act="send"]');
+    if (!a) return;
+    pop.classList.add('ask', 'approve');
+    menu(a, '<div class="ask-left" role="alertdialog" aria-labelledby="check-title" aria-describedby="check-info"><b id="check-title">' +
+      t('approve_title') + '</b><p id="check-info">' + t('approve_info', { done:walkDone(), all:walk().length }) +
+      '</p><div class="ab"><button class="b2" data-act="approve-rest">' + t('accept_all') +
+      '</button><button class="b1" data-act="inspect">' + t('inspect') + '</button></div></div>', true);
+    pop.querySelector('[data-act="inspect"]').focus();
+  }
   function send(force, anchor) {
     if (!S || !live() || sending) return;
     const v = verdict(), n = leftN();
-    if (v === 'changes' && n && !force) return askLeft(anchor && anchor.matches && anchor.matches('.arr') ? anchor : null, n);
-    if (v === 'reject' && !D.overall.trim()) { toast(t('reject_need')); return panel.querySelector('[data-in="overall"]')?.focus(); }
-    sending = true; clearTimeout(saveT);
-    fetch(API + 'submit', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(Object.assign({}, D, { verdict: v, device: deviceText() })) })
-      .then(r => r.json().then(data => { if (!r.ok) throw new Error(data.error || t('server_refused')); return data; }))
-      .then(() => { try { localStorage.removeItem(draftKey()); } catch { /* пусто */ } setTool('look'); return load(); })
-      .then(() => toast(v === 'approve' ? t('accepted') : t('sent_to_agent')), error => toast(t('not_sent', { error: error.message })))
-      .finally(() => { sending = false; });
+    if (v === 'changes' && n && force !== v) return askLeft(anchor, n);
+    if (v === 'approve' && outstanding().length && force !== v) return confirmAll(anchor);
+    const issue = outcomeIssue(S.brief, D, v);
+    if (issue) {
+      if (!UI.open) { UI.open = true; keepUI(); draw(); }
+      toast(t(issue));
+      return panel.querySelector('[data-in="overall"]')?.focus();
+    }
+    submit(v, force);
   }
   function sendExtra() {
     if (!S || !after() || gone || sending) return;
-    const answers = {}; for (const q of Q()) if (canAdd(q) && has(X.answers[q.id])) answers[q.id] = X.answers[q.id];
-    const notes = D.notes.filter(n => n.add).map(n => { const c = Object.assign({}, n); delete c.add; return c; });
-    if (!Object.keys(answers).length && !notes.length && !X.text.trim()) return toast(t('nothing_extra'));
-    sending = true; setTool('look');
-    fetch(API + 'extra', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ answers, notes, text: X.text }) })
-      .then(r => r.json().then(data => { if (!r.ok) throw new Error(data.error || t('server_refused')); return data; }))
-      .then(() => {
-        const sent = X.text.trim(); X = { answers: {}, notes: [], text: '' };
-        try { localStorage.removeItem(extraKey()); if (sent) localStorage.setItem(sentKey(S.round), JSON.stringify([...sentTexts(S.round), sent].slice(-20))); } catch { /* пусто */ }
-        /* поле отпускает фокус: отправленное ушло, и новая фраза диктовки не попадёт в него сама */
-        if (document.activeElement && document.activeElement.dataset && document.activeElement.dataset.in === 'xt') document.activeElement.blur();
-        return load();
-      })
-      .then(() => toast(t('extra_sent')), error => toast(t('extra_failed', { error: error.message })))
-      .finally(() => { sending = false; });
+    if (!extraN() && !X.notes.length && !X.text.trim()) return toast(t('nothing_extra'));
+    submit('extra');
+  }
+  async function submit(v, force) {
+    if (capturing.size) return toast(t('capture_wait'));
+    sending = true;
+    const tag = syncTag(), original = cloneDraft(currentDraft()), extra = v === 'extra';
+    try {
+      if (!await putDraft()) return toast(t('saved_fail'));
+      if (!matches(tag) || JSON.stringify(original) !== JSON.stringify(currentDraft())) return toast(t('updated_check'));
+      const payload = extra ? { ...X, notes:X.notes.map(({add,...n}) => n) }
+        : { ...D, verdict:v, device:deviceText(), acceptAll:force === 'approve' };
+      const res = await fetch(API + (extra ? 'extra' : 'submit'), { method:'POST', headers:{'content-type':'application/json'},
+        body:JSON.stringify({ ...payload, _sync:syncTag() }) });
+      const data = await res.json();
+      if (data.stale) { await receive(data.state); toast(t('updated_check')); return; }
+      if (!res.ok) throw new Error(data.error || t('server_refused'));
+      if (extra && X.text.trim()) {
+        try { localStorage.setItem(sentKey(S.round), JSON.stringify([...sentTexts(S.round), X.text.trim()].slice(-20))); } catch {}
+      }
+      try { localStorage.removeItem(extra ? extraKey() : draftKey()); } catch {}
+      setTool('look');
+      if (v === 'approve') {
+        S.status = 'approved'; S.sent = payload; S.sent.sentAt = new Date().toISOString();
+        draw(); return;
+      }
+      await load();
+      toast(t(!S.delivered ? 'saved_for_agent' : extra ? 'extra_sent' : 'sent_to_agent'));
+    } catch (error) { toast(t(extra ? 'extra_failed' : 'not_sent', {error:error.message})); }
+    finally {
+      sending = false;
+      if (refreshPending) { refreshPending = false; refreshDraft(); }
+    }
   }
   function load() {
     return fetch(API + 'state').then(r => r.json()).then(state => {
+      if (S && state.session !== S.session) { gone = 'closed'; es?.close(); draw(); return; }
+      if (S && state.round < S.round) return;
       const fresh = !S || S.round !== state.round;
+      if (S && !fresh && S.status === state.status && live()) return receive(state);
+      clearTimeout(saveT); closeMenu();
       S = state;
       const lang = pickLang(state.lang || navigator.language); LOCALE = state.lang || navigator.language;
       if (lang !== LANG) { LANG = lang; staticText(); }
-      if (fresh) X = Object.assign({ answers: {}, notes: [], text: '' }, after() ? read(extraKey()) : null);
-      if (!live()) { D = Object.assign(blank(), state.sent || {}); if (after()) { const sentIds = new Set(D.notes.map(n => n.id)); D.notes = [...D.notes, ...X.notes.filter(n => !sentIds.has(n.id))]; } }
-      else if (fresh) {
-        D = Object.assign(blank(), state.draft || read(draftKey())); cur = null;
-        /* недосланное из прошлого круга не теряется: комментарии и текст переезжают в новый черновик */
-        const key = `frontkick-extra:${state.id}:${state.round - 1}`, old = state.round > 1 ? read(key) : {}, ids = new Set(D.notes.map(n => n.id));
-        const carry = (old.notes || []).filter(n => !ids.has(n.id)).map(n => { const c = Object.assign({}, n); delete c.add; return c; });
-        const oldText = wasSent(old.text || '', state.round - 1) ? '' : (old.text || '').trim();
-        try { localStorage.removeItem(sentKey(state.round - 1)); } catch { /* пусто */ }
-        try { localStorage.removeItem(key); } catch { /* пусто */ }
-        if (carry.length || oldText) {
-          D.notes.push(...carry); if (oldText) D.overall = [D.overall, oldText].filter(Boolean).join('\n');
-          carried = true;
-        }
-      }
+      base = cleanDraft(state);
+      const rec = read(recoveryKey());
+      let d = cloneDraft(base);
+      if (rec.tag && matches(rec.tag) && rec.tag.version === S.draftVersion) d = rec.draft;
+      X = { answers:{}, notes:[], text:'' };
+      if (fresh) { cur = null; preview = ''; lostAt = 0; }
+      applyDraft(d);
+      if (differs()) scheduleSave();
       if (fresh) {
         /* раскрыт первый ещё не пройденный пункт ленты «Проверьте сделанное» и открыт его экран; лента пройдена или её нет — первый вопрос без ответа */
         const first = Q().find(q => !answered(q)), w0 = live() ? walk().find(([k, i]) => !walkNote(k, i) && !walkOk(k, i)) : null;
         if (w0) cur = { kind: w0[0], id: w0[1] }; else if (first) cur = { kind: 'q', id: first.id };
-        const start = norm((cur && viewOf(cur.kind, curItem())) || S.entry);
-        if (loc() !== start || frame.src === '') { scrollAfterLoad = true; frame.src = '/' + start; } else fwin().location.reload();
+        if (openedAt) cur = null;
+        const start = norm(openedAt || (cur && viewOf(cur.kind, curItem())) || S.entry);
+        openedAt = null;
+        if (loc() !== start || frame.src === '') { scrollAfterLoad = true; frame.src = new URL(start, location.origin + '/').href; } else fwin().location.reload();
       }
       draw();
-      if (carried) { carried = false; changed(); toast(t('carried'), 5000); }
+      if (fresh && state.round > 1 && live() && (D.notes.length || D.overall)) toast(t('carried'), 5000);
       let upd = null, updFrom = null; try { upd = sessionStorage.getItem('frontkick-updated'); updFrom = sessionStorage.getItem('frontkick-updated-from'); sessionStorage.removeItem('frontkick-updated'); sessionStorage.removeItem('frontkick-updated-from'); } catch { /* пусто */ }
       /* после обновления: сообщение с кнопкой «Что нового» висит, пока его не закроют крестиком или не откроют заметки; потом они остаются в меню вида */
       if (upd) toast(t('upd_done', { v: upd }), 5000, S.notes ? { label: t('upd_notes'), run: () => notesWin('done', updFrom) } : null);
@@ -1252,7 +1585,7 @@
   }
   /* Панель новее сервера: файлы навыка обновили, а сервер этого ревью запущен прежней версией (у него нет api или оно меньше).
      Просим его обновиться: он увидит новую версию на диске и перезапустится ею, вкладка перезагрузится. Один раз на сборку панели. */
-  const API_LEVEL = 2;
+  const API_LEVEL = 3;
   function revive(again) {
     if (!S || (S.api || 1) >= API_LEVEL || updating) return;
     const key = 'frontkick-revive-' + S.build;
@@ -1276,16 +1609,23 @@
     es.onerror = () => { if (gone || lostT) return; lostT = setTimeout(() => { lostT = 0; if (gone || updating || es.readyState === 1) return; gone = 'lost'; draw(); probe(); }, 10000); };
     es.onmessage = e => {
       const m = JSON.parse(e.data); if (!S) return;
-      if (m.closed) { gone = 'closed'; clearTimeout(lostT); lostT = 0; es.close(); closeMenu(); if (tool !== 'look') setTool('look'); return draw(); }
+      if (m.closed) { S.status = m.status; gone = 'closed'; clearTimeout(lostT); lostT = 0; es.close(); closeMenu(); if (tool !== 'look') setTool('look'); return draw(); }
       if (gone === 'lost') back();
       if (updating) return;
       /* сервер перезапустился новой версией (обновление навыка): вкладка перезагружается и после этого скажет, до какой версии обновилась */
       if (m.version && S.version && m.version !== S.version) { try { sessionStorage.setItem('frontkick-updated', m.version); sessionStorage.setItem('frontkick-updated-from', S.version); } catch { /* без сообщения */ } stale = true; return refresh(); }
       if (m.build && S.build && m.build !== S.build) { stale = true; return refresh(); }
       if (JSON.stringify(m.update || null) !== JSON.stringify(S.update || null)) { S.update = m.update || null; draw(); if (!pop.hidden && menuFor === 'menu') viewMenuAt(); }
+      if (m.session && m.session !== S.session) { gone = 'closed'; es.close(); return draw(); }
       if (m.round !== S.round) return load().then(() => toast(t('round_back', { n: S.round })));
       if ((m.rev || 0) !== (S.rev || 0)) return load().then(() => toast(t('round_amended'), 4000));
-      if (m.status !== S.status || m.delivered !== S.delivered || !!m.finished !== !!S.finished || m.progress.length !== S.progress.length) { S.status = m.status; S.delivered = m.delivered; S.finished = !!m.finished; S.progress = m.progress; draw(); }
+      if (m.status !== S.status || m.extraCount !== (S.sent?.extras?.length || 0)) {
+        if (sending) { refreshPending = true; return; }
+        if (m.status === 'approved') { S.status = m.status; closeMenu(); return draw(); }
+        return load();
+      }
+      if (m.draftVersion > S.draftVersion) refreshDraft();
+      if (m.delivered !== S.delivered || !!m.finished !== !!S.finished || m.progress.length !== S.progress.length) { S.status = m.status; S.delivered = m.delivered; S.finished = !!m.finished; S.progress = m.progress; draw(); }
     };
   }
   function answersText() {

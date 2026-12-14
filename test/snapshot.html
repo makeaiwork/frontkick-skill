@@ -1,0 +1,56 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>FrontKick snapshot regression</title>
+<output>Running</output>
+<iframe width="440" height="300"></iframe>
+<script type="module">
+import { snapshot } from '../app/snapshot.mjs';
+const frame = document.querySelector('iframe');
+const result = document.querySelector('output');
+try {
+  // The image renderer cannot reuse this alias. The fallback font deliberately
+  // has wider digits, to reveal overlapping price labels and wrapped discounts.
+  const ready = new Promise(resolve => frame.onload = resolve);
+  frame.srcdoc = `<!doctype html><meta charset="utf-8"><style>
+    @font-face { font-family: TestFace; src: local("Arial"), local("Liberation Sans"), local("DejaVu Sans"); }
+    body { background: white; margin:40px; font:20px/32px TestFace, monospace; }
+    button, b { display:block; font:inherit; width:max-content; border:0; padding:0; background:none; }
+    .price { display:flex; gap:8px; align-items:baseline; }
+    span, b { color:red; }
+    p { width:145px; color:blue; margin:0; }
+  </style><button>Год <span>−20%</span></button><div class="price"><b>590 ₽</b><small>за месяц</small></div><p>First line and second line</p>`;
+  await ready;
+  const doc = frame.contentDocument;
+  await doc.fonts.load('20px TestFace');
+  const range = doc.createRange();
+  range.selectNodeContents(doc.querySelector('p'));
+  const rows = [...range.getClientRects()];
+  if (rows.length < 2) throw Error('Expected wrapped paragraph');
+  const image = new Image();
+  const meta = {};
+  image.src = 'data:image/png;base64,' + await snapshot(doc, {l:32,t:32,r:250,b:240},meta);
+  await image.decode();
+  document.body.append(image);
+  const c = document.createElement('canvas');
+  c.width = image.width; c.height = image.height;
+  if (c.width !== 266 || c.height !== 256) throw Error('Wrong crop');
+  const ctx = c.getContext('2d');
+  ctx.drawImage(image, 0, 0);
+  function ink(top, channel, x=28) {
+    const a = ctx.getImageData(x, top-8, 233-x, 32).data;
+    let count = 0;
+    for (let i=0; i<a.length; i+=4) if (a[i+channel]>165 && a[i+1]<105 && a[i+2-channel]<105) count++;
+    return count;
+  }
+  if (!ink(40,0) || !ink(72,0) || ink(104,0)) throw Error('Discount or price wrapped');
+  const end = Math.ceil(doc.querySelector('b').getBoundingClientRect().right)-8;
+  if (ink(72,0,end+1)) throw Error('Price overlaps gap');
+  for (let i=0; i<rows.length; i++) if (!ink(104+32*i,2)) throw Error('Missing paragraph line');
+  if (ink(104+32*rows.length,2)) throw Error('Extra paragraph line');
+  const border = ctx.getImageData(35,24,180,1).data;
+  const yellow = border.filter((x,i) => i%4===2 && x<145).length;
+  if (yellow < 25 || yellow > 165) throw Error('Expected dashed outline');
+  if (doc !== frame.contentDocument || doc.querySelector('br,svg')) throw Error('Live page changed');
+  result.value = 'PASS ' + meta.method;
+} catch (e) { result.value = 'FAIL ' + e.message; }
+</script>
