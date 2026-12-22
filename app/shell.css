@@ -60,10 +60,11 @@ body[data-mode='dock'][data-open='true'][data-side='left'] .stage { left: var(--
 /* правка текста: ровная заливка маркером, без подчёркивания со скруглением */
 .edit { border-radius: 3px; background: rgba(245, 158, 11, .16); }
 .edit.cur { background: rgba(245, 158, 11, .28); }
-.pin { position: absolute; top: 0; left: 0; min-width: 22px; height: 22px; padding: 0 5px; border: 0; border-radius: 11px 11px 11px 3px; background: #f59e0b; color: #1c1300;
-  box-shadow: 0 0 0 2px #fff, 0 2px 6px rgba(0, 0, 0, .35); font: 700 11.5px/22px var(--font); text-align: center; transition: scale .12s; }
+/* номер на странице — тот же значок, что .mk.n в списке комментариев */
+.pin { position: absolute; top: 0; left: 0; border: 0; box-shadow: 0 1px 3px rgba(0, 0, 0, .35); text-align: center; }
 .pin.new { pointer-events: none; }
-.pin.cur { scale: 1.18; box-shadow: 0 0 0 2px #fff, 0 0 0 4px #f59e0b, 0 4px 10px rgba(0, 0, 0, .4); }
+/* невыбранный приглушён, выбранный закрашен: то же правило, что в списке */
+.pin:not(.cur) { background: var(--me-soft); color: var(--me); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--me-fill) 60%, transparent), 0 1px 3px rgba(0, 0, 0, .35); }
 
 /* ---------- панель ---------- */
 .panel { position: fixed; z-index: 30; top: 0; bottom: 0; display: flex; flex-direction: column; width: var(--pw); max-width: calc(100vw - 24px); background: var(--panel); }
@@ -203,9 +204,10 @@ button.step[aria-current='true'] { white-space: normal; }
 .it.open:hover, .it.todo.open, .it.todo.open:hover { background: var(--card); }
 .it.open .it-t { -webkit-line-clamp: unset; }
 .mk { display: grid; place-items: center; min-width: 20px; height: 20px; margin-top: -1px; padding: 0 5px; font: 700 11.5px/1 var(--font); font-variant-numeric: tabular-nums; }
+.pin { min-width: 20px; height: 20px; padding: 0 5px; font: 700 11.5px/20px var(--font); font-variant-numeric: tabular-nums; }
 .mk.q { border-radius: 6px; color: var(--fg2); box-shadow: inset 0 0 0 1.5px var(--line-2); }
 .it.cur .mk.q { background: #3b82f6; color: #fff; box-shadow: none; }
-.mk.n { border-radius: 10px 10px 10px 3px; background: #f59e0b; color: #1c1300; }
+.mk.n, .pin { border-radius: 10px 10px 10px 3px; background: #f59e0b; color: #1c1300; }
 /* в списке номер комментария мягкий, залитый — только у открытого: метка на макете остаётся яркой (выбор владельца 08.12.2026, круг 4) */
 .it:not(.cur) .mk.n:not(.old) { background: var(--me-soft); color: var(--me); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--me-fill) 45%, transparent); }
 /* двузначный номер: знак растягивается в плашку с полями по бокам, а колонка номера шире сразу у всех строк списка — текст строк остаётся на одной линии */
@@ -270,9 +272,6 @@ button.step[aria-current='true'] { white-space: normal; }
 .nt-w .i { flex: none; width: 12px; height: 12px; }
 .nt-w span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .it.nt p.diff { margin-top: 6px; font-size: 13.5px; line-height: 20px; }
-.it.nt .rp-b .fld.bare { margin: 3px -6px 0; width: calc(100% + 12px); padding: 4px 6px; border-radius: 8px; }
-.it.nt .fld.bare:not([readonly]):hover { background: color-mix(in srgb, var(--well) 60%, transparent); }
-.it.nt .fld.bare:not([readonly]):focus { background: var(--well); box-shadow: inset 0 0 0 1px var(--line-2); }
 .ib.sm { width: 22px; height: 22px; margin: -2px -4px 0 0; border-radius: 6px; }
 .ib.sm .i { width: 14px; height: 14px; }
 .ib.sm:hover { color: var(--bad); }
@@ -313,9 +312,9 @@ button.step[aria-current='true'] { white-space: normal; }
 .rp-h.own b { line-height: 19px; }
 .rp-h.own .glyph { margin-top: 1px; }
 .rp-n { margin: 5px 0 0; color: var(--fg2); line-height: 19px; }
-.lost { display: flex; align-items: center; gap: 6px; margin: 8px 0 0; color: var(--me); font-size: 12px; line-height: 16px; }
+.lost { display: flex; align-items: flex-start; gap: 6px; margin: 8px 0 0; color: var(--me); font-size: 12px; line-height: 16px; }
 .lost[hidden] { display: none; }
-.lost .i { flex: none; width: 13px; height: 13px; }
+.lost .i { flex: none; width: 13px; height: 13px; margin-top: 1.5px; }
 .body > .lost { margin: 0; }
 .w-nav { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
 .w-nav .nx { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 13px 0 9px; border: 0; border-radius: 9px; background: var(--acc-deep); color: #fff; font: 650 12.5px/1 var(--font); }
@@ -353,7 +352,9 @@ button.step[aria-current='true'] { white-space: normal; }
 .hand-t span:first-child { margin-right: -10px; }
 .hand svg { position: absolute; right: 0; bottom: -42px; width: 100px; height: 100px; overflow: visible; }
 .hand path { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+:root:not([data-theme='dark']) .hand { color: var(--acc-btn); }
 .panel.hinted .list { padding-bottom: 104px; }
+.panel.ftipped .list { padding-bottom: 48px; }
 /* подвал одним блоком: поле и под ним строка действий в общей рамке */
 .cmp { display: grid; gap: 6px; padding: 8px 6px 6px 12px; border-radius: 14px; background: var(--well); box-shadow: inset 0 0 0 1px var(--line-2); transition: box-shadow .15s; }
 .cmp:focus-within { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--acc) 70%, var(--line-2)); }
@@ -411,9 +412,9 @@ button.step[aria-current='true'] { white-space: normal; }
 .rail .cnt.me .i { color: var(--me-fill); }
 
 /* ---------- окно комментария у места, меню, тост ---------- */
-.composer { position: fixed; z-index: 40; top: 0; left: 0; display: grid; gap: 8px; width: 304px; max-width: calc(100vw - 16px); padding: 10px; border-radius: 13px; background: var(--card); box-shadow: var(--sh-pop); }
-.composer .fld { min-height: 58px; }
-.hint { display: flex; align-items: center; gap: 10px; color: var(--fg3); font-size: 11.5px; line-height: 16px; }
+.composer { position: fixed; z-index: 40; top: 0; left: 0; display: grid; gap: 8px; width: 308px; max-width: calc(100vw - 16px); padding: 12px 8px 8px 14px; border-radius: 16px; background: var(--card); box-shadow: var(--sh-pop); }
+.composer .fld.bare { min-height: 44px; padding: 0 6px 0 0; font-size: 14px; }
+.composer .qt { margin: 0 6px 0 0; }
 .pop { position: fixed; z-index: 50; top: 0; left: 0; display: grid; gap: 2px; min-width: 228px; padding: 6px; border-radius: 12px; background: var(--card); box-shadow: var(--sh-pop); }
 .pop h3 { margin: 6px 8px 2px; color: var(--fg3); font-size: 11.5px; line-height: 16px; font-weight: 600; }
 .pop hr { width: auto; height: 1px; margin: 4px 2px; border: 0; background: var(--line); }
@@ -633,7 +634,123 @@ button.step[aria-current='true'] { white-space: normal; }
 .pop.approve .ask-left p { font-size: 13px; line-height: 19px; margin: 0; }
 .pop.approve .ask-left .ab { margin-top: 10px; flex-wrap: wrap; }
 .pop.approve .ask-left .ab button { height: 34px; font-size: 13px; padding: 0 14px; }
-.shot { color: var(--fg2); font-size: 12px; }
+.shot { margin-top: 8px; color: var(--fg2); font-size: 12px; }
 .shot p { margin: 0 0 6px; }
 .shot button { color: var(--acc-ink); background: var(--acc-soft); padding: 6px 10px; border: 0; border-radius: 8px; }
 .shot img { display: block; max-width: 100%; max-height: 200px; border-radius: 6px; }
+
+/* файлы: скрепка у поля, под полем картинки плитками, остальное строкой с именем */
+.clip { display: grid; flex: none; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--fg3); }
+.clip .i { width: 16px; height: 16px; }
+.clip:hover { background: color-mix(in srgb, var(--fg) 8%, transparent); color: var(--fg); }
+.clip:focus-visible, .fc :is(a, button):focus-visible, .csave:focus-visible { outline: 2px solid var(--acc); outline-offset: 1px; }
+/* поле, файлы и скрепка — один блок */
+.fw.ed { border-radius: 10px; background: var(--fld); box-shadow: inset 0 0 0 1px var(--fld-line); }
+.fw.ed:focus-within { background: var(--card); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--acc) 70%, var(--line-2)); }
+.fw.ed .fld { background: none; box-shadow: none; }
+.fw-f { position: relative; }
+.fw.ed .fw-f .fld { padding-right: 36px; }
+.fw-f .clip { position: absolute; right: 5px; bottom: 5px; }
+.fw.ed .files { margin: 0; padding: 8px 8px 1px; }
+.rp-b .fw { margin-top: 14px; }
+.rp-b .fw .fld { margin-top: 0; }
+.files { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-bottom: 8px; }
+.cmp .files { margin: 2px 6px 2px 0; }
+.cfiles:empty { display: none; }
+.cfiles { padding-right: 6px; }
+.cfiles .files { margin-bottom: 0; }
+/* все файлы одной высоты: картинка маленькой миниатюрой, у документа значок, дальше имя и крестик */
+.fc { display: flex; align-items: center; min-width: 0; height: 28px; border-radius: 8px; background: color-mix(in srgb, var(--fg) 5%, var(--card)); box-shadow: inset 0 0 0 1px var(--line-2); color: var(--fg2); font-size: 11.5px; line-height: 16px; }
+.fc a { display: flex; flex: 1; align-items: center; gap: 6px; min-width: 0; height: 100%; padding: 0 8px 0 4px; border-radius: inherit; color: inherit; text-decoration: none; }
+.fc a:hover { color: var(--fg); }
+.nm { display: flex; min-width: 0; white-space: nowrap; }
+.nm span { overflow: hidden; text-overflow: ellipsis; }
+.nm b { flex: none; font-weight: inherit; }
+.fc .i { flex: none; width: 15px; height: 15px; margin-left: 2px; color: var(--fg3); }
+.fc img { flex: none; display: block; width: 26px; height: 20px; border-radius: 5px; object-fit: cover; }
+.fc button { display: grid; flex: none; place-items: center; width: 22px; height: 22px; margin: 0 3px 0 -5px; padding: 0; border: 0; border-radius: 6px; background: none; }
+.fc button:hover { background: color-mix(in srgb, var(--fg) 10%, transparent); }
+.fc button .i { width: 12px; height: 12px; margin: 0; }
+.fc.wait { justify-content: center; padding: 0 10px; }
+/* файл над карточкой: принимает вся карточка целиком */
+.it.drop, .cmp.drop { position: relative; }
+.drop::after { content: attr(data-drop); position: absolute; inset: 0; z-index: 2; display: grid; place-items: center; border-radius: inherit; border: 1.5px dashed var(--acc); background: color-mix(in srgb, var(--card) 84%, var(--acc)); color: var(--acc-ink); font-weight: 600; pointer-events: none; }
+/* окно комментария: одна поверхность с контуром чуть заметнее фона, под тонкой линией ряд инструментов, справа отмена и «Сохранить» */
+.composer { box-shadow: 0 0 0 1px color-mix(in srgb, var(--fg) 22%, var(--card)), 0 18px 40px -8px rgba(0, 0, 0, .45); }
+.cbar { display: flex; align-items: center; gap: 2px; margin: 2px -8px 0 -14px; padding: 8px 8px 0; border-top: 1px solid var(--line-2); }
+.cbar .clip { width: 28px; height: 28px; }
+.inks { display: inline-flex; gap: 2px; margin-left: 5px; padding-left: 7px; box-shadow: inset 1px 0 0 0 var(--line-2); }
+.inks [aria-pressed='true'], .inks [aria-pressed='true']:hover { background: var(--me-soft); color: var(--me); }
+.dot i, .pal i { display: block; width: 14px; height: 14px; border-radius: 50%; background: var(--c); }
+.palw { position: relative; display: inline-flex; }
+.pal { position: absolute; bottom: calc(100% + 6px); left: 50%; z-index: 3; display: flex; gap: 2px; padding: 4px; translate: -50% 0; border-radius: 11px; background: var(--card); box-shadow: 0 0 0 1px color-mix(in srgb, var(--fg) 22%, var(--card)), 0 10px 24px -6px rgba(0, 0, 0, .5); }
+.pal [aria-checked='true'] i { box-shadow: 0 0 0 2px var(--card), 0 0 0 3.5px var(--fg2); }
+.clip:disabled { opacity: .35; cursor: default; background: none; }
+.csave { display: grid; flex: none; place-items: center; width: 26px; height: 26px; margin: 0 2px 0 4px; padding: 0; border: 0; border-radius: 50%; background: var(--acc-btn); color: var(--on-acc); }
+.csave .i { width: 15px; height: 15px; stroke-width: 2.4; }
+.csave:hover:not(:disabled) { background: var(--acc-btn-h); }
+.csave:disabled { background: var(--line-2); color: var(--fg3); cursor: default; }
+.ink { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 2; pointer-events: none; }
+.ink path { fill: none; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+/* счёт комментариев уступает место итогу и стрелке, полностью виден в подсказке */
+.pf .cmp .row { min-width: 0; }
+.stat { min-width: 0; margin-left: 4px; overflow: hidden; text-overflow: ellipsis; }
+.cmp .clip { margin-left: -5px; }
+/* подсказка от руки под окном комментария, поверх страницы: цвет и тень (--tone) ставит JS по странице под ней; рисовать сквозь неё можно */
+.tipl { position: absolute; top: 100%; left: 0; display: flex; align-items: flex-start; gap: 6px; width: max-content; padding: 23px 0 0 calc(var(--x, 0px) + 58px); pointer-events: none; animation: tipl .35s ease-out; --sh: rgb(var(--tone, 24 24 27)); }
+.tipl > svg { position: absolute; z-index: 1; top: 6px; left: var(--x, 0); width: 54px; height: 40px; overflow: visible; filter: drop-shadow(0 0 2px var(--sh)) drop-shadow(0 0 3px var(--sh)) drop-shadow(0 0 5px var(--sh)); }
+.tipl > svg path { fill: none; stroke: currentColor; stroke-width: 2.1; stroke-linecap: round; stroke-linejoin: round; }
+.tipl span { position: relative; isolation: isolate; font: 600 23px/23px 'FK Hand', 'Bradley Hand', cursive; white-space: pre; text-shadow: 0 0 2px var(--sh), 0 0 4px var(--sh); }
+/* мягкое пятно цвета страницы: гасит то, что оказалось под словами. Буквы Caveat сидят на 3px ниже середины строки, пятно и крестик — вместе с ними */
+.tipl i { position: relative; display: block; width: max-content; font-style: normal; }
+.tipl i::before, .ftip i::before, .tipl button::before, .ftip button::before { content: ''; position: absolute; inset: -1px -9px -6px -9px; z-index: -1; border-radius: 14px; background: var(--sh); opacity: .94; filter: blur(6px); }
+.tipl button::before, .ftip button::before { inset: 1px; }
+.ftip :is(i, button)::before { background: var(--panel); }
+.tipl button { position: relative; isolation: isolate; display: grid; flex: none; place-items: center; width: 24px; height: 24px; margin-top: 2.5px; padding: 0; border: 0; border-radius: 50%; background: none; color: inherit; pointer-events: auto; }
+.tipl button:hover { box-shadow: inset 0 0 0 1px currentColor; }
+.tipl button .i { width: 13px; height: 13px; }
+@keyframes tipl { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .tipl { animation: none; } }
+/* подсказка про файл в панели: слова между открытой карточкой и общим полем, стрелки рисует JS */
+.ftip { position: fixed; z-index: 35; display: flex; justify-content: center; align-items: flex-end; gap: 4px; padding: 0 0 0 26px; color: var(--acc); pointer-events: none; animation: tipl .35s ease-out; }
+:root:not([data-theme='dark']) .ftip { color: var(--acc-btn); }
+.ftip svg:not(.i) { position: absolute; z-index: 1; top: 0; left: 0; width: 100%; height: 1px; overflow: visible; fill: none; stroke: currentColor; stroke-width: 2.1; stroke-linecap: round; stroke-linejoin: round; }
+.ftip span { position: relative; isolation: isolate; font: 600 23px/23px 'FK Hand', 'Bradley Hand', cursive; white-space: pre; }
+.ftip span i { position: relative; display: block; width: max-content; margin: 0 auto; font-style: normal; }
+.ftip button { position: relative; isolation: isolate; display: grid; flex: none; place-items: center; width: 22px; height: 22px; margin-bottom: -2.5px; padding: 0; border: 0; border-radius: 50%; background: none; color: inherit; pointer-events: auto; }
+.ftip button:hover { box-shadow: inset 0 0 0 1px currentColor; }
+.ftip button .i { width: 13px; height: 13px; }
+/* первые шаги: те же слова от руки на странице, сбоку от панели */
+.stip { position: fixed; z-index: 35; padding: 0; align-items: flex-end; }
+.stip[hidden] { display: none; }
+.stip > svg { top: 0; left: 0; width: 1px; height: 1px; }
+.stip span i { display: block; width: max-content; font-style: normal; }
+.stip.r span i { margin-left: auto; }
+.stip.r button { z-index: 1; order: -1; align-self: flex-start; margin: 2.5px 0 0; }
+.stip button { margin: 0 0 -2px; }
+.panel.sidetip .hand { display: none; }
+/* правка текста на месте: ровная рамка вокруг слов, курсор янтарный; Enter и нажатие мимо сохраняют, Esc отменяет */
+.hov.ed { border-radius: 7px; outline: 1.5px solid #f59e0b; outline-offset: 0; background: none; box-shadow: 0 0 0 4px rgba(245, 158, 11, .16); }
+/* до нажатия — та же рамка пунктиром: место и размер не меняются */
+.hov.ed.idle { outline-style: dashed; box-shadow: none; background: rgba(245, 158, 11, .06); }
+/* картинка в окне: просмотр и пометки */
+.vw { position: fixed; inset: 0; z-index: 75; display: grid; place-items: center; background: rgba(0, 0, 0, .62); }
+.fed { position: absolute; z-index: 3; box-sizing: border-box; margin: 0; border: 0; outline: none; transform-origin: 0 0; caret-color: #f59e0b; }
+.fed[hidden] { display: none; }
+.vw-win { display: flex; flex-direction: column; outline: none; min-width: min(430px, calc(100vw - 24px)); max-width: calc(100vw - 24px); border-radius: 16px; background: var(--card); box-shadow: 0 0 0 1px color-mix(in srgb, var(--fg) 22%, var(--card)), 0 24px 60px -12px rgba(0, 0, 0, .7); overflow: hidden; }
+.vw-win header, .vw-win footer { display: flex; flex: none; align-items: center; gap: 2px; padding: 8px 8px 8px 14px; }
+.vw-win footer { padding-left: 8px; }
+.vw-win header b { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; font-weight: 600; }
+.vw-win .clip { width: 30px; height: 30px; }
+.vw-pic { position: relative; align-self: center; margin: 0 12px; touch-action: none; user-select: none; }
+.vw-pic.ed { cursor: crosshair; }
+.vw-win > .vw-pic:last-child { margin-bottom: 12px; }
+.vw-pic img { display: block; width: 100%; height: 100%; border-radius: 6px; pointer-events: none; }
+.vw-pic svg { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+.vw [aria-pressed='true'], .vw [aria-pressed='true']:hover { background: var(--me-soft); color: var(--me); }
+.vw-dots { display: inline-flex; }
+.vw-dots i { display: block; width: 14px; height: 14px; border-radius: 50%; background: var(--c); }
+.vw-dots [aria-checked='true'] i { box-shadow: 0 0 0 2px var(--card), 0 0 0 3.5px var(--fg2); }
+.vw-sep { width: 1px; height: 16px; margin: 0 6px; background: var(--line-2); }
+.shot a { display: inline-block; cursor: zoom-in; }
+.fc a[data-id] { cursor: zoom-in; }

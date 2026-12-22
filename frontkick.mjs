@@ -28,14 +28,14 @@
    Mockup and panel share one address: the panel is /__review/, everything else is the mockup itself
    (files from target.root or a proxy to target.origin). Nothing is injected into the mockup page. */
 import http from 'node:http';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, randomBytes } from 'node:crypto';
 import { reconcile, checkApproval, validateChoices, checkResults, replyIds, outcomeIssue } from './app/review.mjs';
 import net from 'node:net';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 
-const VERSION = '0.3.0';
+const VERSION = '0.4.0';
 const REPO = 'https://github.com/makeaiwork/frontkick-skill';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
@@ -54,10 +54,20 @@ const readJson = (file, def) => { try { return JSON.parse(fs.readFileSync(file, 
 /* настройки человека на все ревью и все порты: плюсы и минусы у вариантов, все вопросы раскрыты, проверять обновления;
    hinted — человек хоть раз принял ревью, подсказка «Нажмите сюда» у стрелки больше не нужна */
 const PREFS = path.join(os.homedir(), '.config', 'frontkick', 'prefs.json');
-const prefs = () => Object.assign({ pros: true, expand: false, updates: true, hinted: false }, readJson(PREFS, {}));
+const TIPS = ['ink', 'file', 'note', 'pick', 'text', 'frames', 'more'], FIRST = ['note', 'pick', 'text', 'frames', 'more'];
+function prefs() {
+  const p = Object.assign({ pros: true, expand: false, updates: true, hinted: false, tips: {} }, readJson(PREFS, {}));
+  /* человек уже принимал ревью до появления подсказок о первых шагах: ему они не нужны */
+  if (p.hinted && FIRST.every(k => p.tips[k] == null)) p.tips = { ...p.tips, ...Object.fromEntries(FIRST.map(k => [k, 3])) };
+  /* явный ноль: панель показывает подсказку, только если сервер о ней знает */
+  p.tips = { ...Object.fromEntries(TIPS.map(k => [k, 0])), ...p.tips };
+  return p;
+}
 function savePrefs(next) {
   const p = prefs();
   for (const k of ['pros', 'expand', 'updates', 'hinted']) if (typeof next[k] === 'boolean') p[k] = next[k];
+  /* сколько раз показаны подсказки от руки; счёт только растёт, чтобы вторая вкладка не вернула показанное */
+  for (const k of TIPS) if (Number.isInteger(next.tips?.[k])) p.tips = { ...p.tips, [k]: Math.max(p.tips?.[k] || 0, Math.min(3, next.tips[k])) };
   fs.mkdirSync(path.dirname(PREFS), { recursive: true }); fs.writeFileSync(PREFS, JSON.stringify(p, null, 2) + '\n');
   return p;
 }
@@ -364,7 +374,8 @@ function lint(brief, review) {
   /* ответы на комментарии человека: в блоке «Ваши правки» только сделанное, остальное — вопросом с re; у каждого комментария есть ответ или вопрос */
   if (review !== brief) {
     const st = readJson(F.state, null), fb = st && [...(st.rounds || [])].reverse().map(r => r.feedback).find(Boolean);
-    const said = fb ? [...new Set([...(fb.notes || []).map(n => n.id), ...Object.entries(fb.changeNotes || {}).filter(([, x]) => (x.comment || '').trim()).map(([k]) => k),
+    const said = fb ? [...new Set([...(fb.notes || []).map(n => n.id), ...Object.entries(fb.changeNotes || {}).filter(([k, x]) => (x.comment || '').trim() || fb.files?.['c:' + k]).map(([k]) => k),
+      ...Object.keys(fb.files || {}).filter(k => k.startsWith('r:')).map(k => k.slice(2)),
       ...Object.entries(fb.reopened || {}).filter(([, x]) => (x || '').trim()).map(([k]) => k)])] : [];
     /* re — id комментария или список id, когда один вопрос закрывает несколько комментариев */
     const reOf = q => [].concat(q.re || []).filter(x => typeof x === 'string' && x);
@@ -406,6 +417,20 @@ function lint(brief, review) {
     }
     /* рамку панель рисует только по areas самого вопроса */
     if (!(q.areas || []).length) out.push(`question ${q.id} has no areas; outline the place it is about` + ((q.options || []).some(o => (o.areas || []).length) ? ' (areas on an option are not drawn: move them to the question)' : ''));
+  }
+  /* рамка вокруг всего ничего не показывает, а у приложения с одним адресом она стоит на каждом экране */
+  const items = [...(brief.changes || []).map((c, i) => [`change ${i + 1}`, c]), ...(brief.replies || []).map(r => [`reply to ${r.to}`, r]), ...(brief.questions || []).map(q => [`question ${q.id}`, q])].filter(([, x]) => (x.areas || []).length);
+  const spotOk = a => (typeof a === 'string' ? !!a.trim() : !!a && typeof a === 'object' && !!(a.text || [].concat(a.sel || []).length));
+  for (const [name, x] of items) {
+    for (const a of x.areas) if (!spotOk(a)) bad.push(`${name}: an area is a CSS selector or { "sel": "...", "text": "..." }, got ${JSON.stringify(a)}`);
+    const whole = x.areas.flatMap(a => (typeof a === 'string' ? [a] : a?.text ? [] : [].concat(a?.sel || []))).find(sel => /^(html|body|main|form|#root|#app|#__next|\[role=["']?main["']?\])$/i.test(String(sel).trim()));
+    if (whole) out.push(`${name}: area "${whole}" is the whole page, so the frame points at nothing; outline the exact block`);
+  }
+  for (const [name, x] of [...(brief.changes || []).map((c, i) => [`change ${i + 1}`, c]), ...(brief.replies || []).map(r => [`reply to ${r.to}`, r]), ...(brief.questions || []).map(q => [`question ${q.id}`, q])]) if (x.when != null && !spotOk(x.when)) bad.push(`${name}: "when" is a CSS selector or { "sel": "...", "text": "..." }, got ${JSON.stringify(x.when)}`);
+  if (target.origin) {
+    const byView = new Map();
+    for (const [name, x] of items) if (!x.when) { const key = x.view || target.entry || '/'; byView.set(key, [...(byView.get(key) || []), name]); }
+    for (const [view, names] of byView) out.push(`${names.join(', ')}: no "when" on page "${view}". If this app shows several screens at one address (login, steps of a form, tabs, dialogs), the frame appears on any of them: add "when": { "text": "<heading or current step of the right screen>" } and "way": "<how to get there>"`);
   }
   if (!prefs().pros && (brief.questions || []).some(q => (q.options || []).some(o => (o.pro || []).length || (o.con || []).length)))
     out.push('the person hides pros and cons of options (PROS=off); leave out pro and con, put the key trade-off into note');
@@ -551,6 +576,7 @@ if (cmd === 'new') {
   serve();
 } else die('Unknown command: ' + cmd, 2);
 
+const FILE_NAME = /^[a-f0-9]{8}-[\p{L}\p{N}._-]+$/u;
 /* ---------- сервер ---------- */
 function serve() {
   const review = readJson(REVIEW);
@@ -558,12 +584,12 @@ function serve() {
   /* тексты, которые видит человек (ошибки в панели и во фрейме макета), — на языке ревью; без lang и без словаря — английский.
      Заголовок и имя агента без значения в review.json подставляет сама панель на своём языке. */
   const MSG = {
-    ru: { foreign: 'чужой источник', method: 'метод', route: 'нет такого маршрута', big: 'слишком большое тело',
+    ru: { foreign: 'чужой источник', method: 'метод', route: 'нет такого маршрута', big: 'Слишком большой файл или запрос.', fileType: 'Подойдут картинки, PDF, MD, TXT и CSV.', fileBad: 'Содержимое не похоже на файл этого типа.',
       changes_need: 'Напишите, что изменить.', reject_need: 'Поясните, что переделать.', bad_verdict: 'Выберите действие ещё раз.',
       sent: 'Этот круг уже отправлен.', extraClosed: 'Дописать можно после того, как круг отправлен.',
       extraEmpty: 'Нечего досылать: поставьте комментарий, ответьте на вопрос без ответа или напишите текст.',
       forbidden: 'нельзя', noFile: 'Нет файла: {file}', noApp: 'Приложение не отвечает на {origin}: {error}' },
-    en: { foreign: 'foreign origin', method: 'method not allowed', route: 'no such route', big: 'request body is too large',
+    en: { foreign: 'foreign origin', method: 'method not allowed', route: 'no such route', big: 'The file or request is too large.', fileType: 'Use images, PDF, MD, TXT or CSV.', fileBad: 'The content does not match the file type.',
       changes_need: 'Describe a change.', reject_need: 'Explain what to redo.', bad_verdict: 'Select an action again.',
       sent: 'This round has already been sent.', extraClosed: 'You can add more after the round is sent.',
       extraEmpty: 'Nothing to send: add a comment, answer an unanswered question or write some text.',
@@ -593,7 +619,7 @@ function serve() {
   /* api: что умеет сервер; панель новее сервера (файлы обновили, сервер ещё прежний) просит его перезапуститься */
   /* ответы у агента: круг забран и нет досланного, которое он ещё не видел */
   const got = () => !!current().delivered && !pending().length;
-  const view = () => ({ session: state.session, origin: origin?.origin, draftVersion, prefs: prefs(), version: VERSION, api: 3, repo: REPO, update: shownUpdate(), notes: ownNotes.length > 0, build: build(), id: review.id || path.basename(DIR), title: review.title || '', agent: review.agent || '', lang: review.lang || '', entry: target.entry || '', devices: review.devices || null,
+  const view = () => ({ session: state.session, origin: origin?.origin, draftVersion, prefs: prefs(), version: VERSION, api: 4, repo: REPO, update: shownUpdate(), notes: ownNotes.length > 0, build: build(), id: review.id || path.basename(DIR), title: review.title || '', agent: review.agent || '', lang: review.lang || '', entry: target.entry || '', devices: review.devices || null,
     round: state.round, rev: current().rev || 0, status: state.status, finished: !!state.finished, delivered: got(), brief: current().brief, sent: current().feedback, progress: state.progress,
     previous: state.rounds.length > 1 ? state.rounds[state.rounds.length - 2].feedback : null, draft });
 
@@ -645,6 +671,17 @@ function serve() {
     req.on('end', () => { try { resolve(text ? JSON.parse(text) : {}); } catch (error) { reject(error); } });
   });
 
+  /* файл, который человек приложил к комментарию или ответу: только картинки, PDF и текст; содержимое сверяется с расширением */
+  const FILE_MAX = 10e6;
+  const FILE_IS = { png: b => b.subarray(0, 4).toString('latin1') === '\x89PNG', jpg: b => b[0] === 0xff && b[1] === 0xd8, gif: b => b.subarray(0, 4).toString('latin1') === 'GIF8',
+    webp: b => b.subarray(8, 12).toString('latin1') === 'WEBP', pdf: b => b.subarray(0, 1024).includes('%PDF-'), txt: b => !b.includes(0) };
+  FILE_IS.jpeg = FILE_IS.jpg; FILE_IS.md = FILE_IS.csv = FILE_IS.txt; FILE_IS.svg = b => FILE_IS.txt(b) && /<svg[\s>]/i.test(b.toString('utf8'));
+  const raw = req => new Promise((resolve, reject) => {
+    const parts = []; let size = 0;
+    req.on('data', part => { size += part.length; if (size <= FILE_MAX) parts.push(part); });
+    req.on('end', () => (size > FILE_MAX ? reject(new Error(say('big'))) : resolve(Buffer.concat(parts))));
+    req.on('error', reject);
+  });
   async function api(req, res, route, query) {
     /* запись принимается только с нашей же страницы или из командной строки (без Origin) */
     const from = req.headers.origin;
@@ -661,6 +698,26 @@ function serve() {
       const name = query.get('file') || '';
       if (!/^[a-f0-9-]{36}\.png$/.test(name)) return json(res, 404, {});
       return file(res, path.join(DIR, 'shots'), name);
+    }
+    if (route === 'file' && req.method === 'POST') {
+      const name = path.basename(String(query.get('name') || '').normalize('NFC').replace(/\\/g, '/')).replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(-120);
+      const ext = path.extname(name).slice(1).toLowerCase(), data = await raw(req);
+      if (!Object.hasOwn(FILE_IS, ext)) return json(res, 415, { error: say('fileType') });
+      if (!data.length || !FILE_IS[ext](data)) return json(res, 415, { error: say('fileBad') });
+      /* имя на диске читаемое: агент видит, что это за файл */
+      const stem = name.slice(0, -ext.length - 1).replace(/[^\p{L}\p{N}._-]+/gu, '-').replace(/^[-.]+|[-.]+$/g, '').slice(0, 60) || 'file';
+      const stored = randomBytes(4).toString('hex') + '-' + stem + '.' + ext;
+      fs.mkdirSync(path.join(DIR, 'files'), { recursive: true });
+      fs.writeFileSync(path.join(DIR, 'files', stored), data, { flag: 'wx' });
+      return json(res, 200, { file: stored, name, size: data.length });
+    }
+    if (route === 'file' && req.method === 'GET') {
+      const name = query.get('file') || '', full = path.join(DIR, 'files', name), ext = path.extname(name).slice(1).toLowerCase();
+      if (!FILE_NAME.test(name) || !Object.hasOwn(FILE_IS, ext) || !fs.existsSync(full)) return json(res, 404, {});
+      /* чужой файл открывается с адреса панели: скрипты в нём не выполняются */
+      res.writeHead(200, { 'content-type': MIME[ext] || 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff',
+        ...(ext === 'pdf' ? {} : { 'content-security-policy': "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:" }) });
+      return fs.createReadStream(full).pipe(res);
     }
     if (route === 'ping') return json(res, 200, { ok: true, review: REVIEW });
     if (route === 'state') return json(res, 200, view());
@@ -733,9 +790,10 @@ function serve() {
     if (route === 'extra') {
       if (!validateChoices(current().brief, data)) return json(res, 409, { stale: true, state: view() });
       if (state.status !== 'working') return json(res, 409, { error: say('extraClosed') });
-      const r = current(), f = r.feedback, has = a => !!a && (a.choice != null || !!String(a.comment || '').trim()), answers = {};
+      const r = current(), f = r.feedback, has = a => !!a && (a.choice != null || !!String(a.comment || '').trim()), answers = {}, sent = data.files || {}, files = {};
       for (const q of r.brief.questions) {
-        const a = (data.answers || {})[q.id]; if (!has(a) || has((f.answers || {})[q.id])) continue;
+        const key = 'q:' + q.id, a = (data.answers || {})[q.id] || {}; if ((!has(a) && !sent[key]?.length) || has((f.answers || {})[q.id]) || f.files?.[key]) continue;
+        if (sent[key]?.length) files[key] = sent[key];
         const choice = Number.isInteger(a.choice) && q.options[a.choice] ? a.choice : null;
         answers[q.id] = { choice, label: choice == null ? null : q.options[choice].title, comment: String(a.comment || '').slice(0, 4000) };
       }
@@ -743,15 +801,18 @@ function serve() {
       /* новые комментарии к местам: номера и id не должны повторять уже отправленные */
       const taken = new Set((f.notes || []).map(n => n.id));
       const notes = (Array.isArray(data.notes) ? data.notes : []).filter(n => n && typeof n === 'object' && typeof n.id === 'string' && !taken.has(n.id) && taken.add(n.id)).slice(0, 200);
-      if (!Object.keys(answers).length && !notes.length && !text) return json(res, 400, { error: say('extraEmpty') });
+      for (const key of ['text', ...notes.map(n => 'n:' + n.uid)]) if (sent[key]?.length) files[key] = sent[key];
+      if (!Object.keys(answers).length && !notes.length && !text && !files.text) return json(res, 400, { error: say('extraEmpty') });
       if (state.finished) { state.status = 'working'; state.finished = false; state.progress = []; }
-      const x = { n: (r.extras || []).length + 1, at: new Date().toISOString(), answers, notes, text, delivered: false };
+      const x = { n: (r.extras || []).length + 1, at: new Date().toISOString(), answers, notes, text, files, delivered: false };
       r.extras = [...(r.extras || []), x];
       f.answers = { ...(f.answers || {}), ...answers };
       f.notes = [...(f.notes || []), ...notes];
-      f.extras = r.extras.map(e => ({ n: e.n, at: e.at, answers: e.answers, notes: (e.notes || []).map(n => n.id), text: e.text }));
+      /* файлы к тексту досылки остаются при самой досылке: у следующей свои */
+      f.files = { ...(f.files || {}), ...Object.fromEntries(Object.entries(files).filter(([key]) => key !== 'text')) };
+      f.extras = r.extras.map(e => ({ n: e.n, at: e.at, answers: e.answers, notes: (e.notes || []).map(n => n.id), text: e.text, files: e.files || {} }));
       writeJson(path.join(DIR, `feedback-${r.n}.json`), f);
-      writeJson(path.join(DIR, `feedback-${r.n}-extra-${x.n}.json`), { round: r.n, n: x.n, at: x.at, answers, notes, text });
+      writeJson(path.join(DIR, `feedback-${r.n}-extra-${x.n}.json`), { round: r.n, n: x.n, at: x.at, answers, notes, text, files });
       fs.writeFileSync(path.join(DIR, `feedback-${r.n}.md`), markdown(review, r));
       setDraft(null);
       const taken2 = waiters.size > 0;
@@ -775,7 +836,9 @@ function serve() {
         .map(([id,a]) => [current().brief.questions.find(q => q.id === id)?.title || id, a.label, a.comment].filter(Boolean).join(' — '));
       state.round += 1; state.status = 'review'; state.progress = []; state.finished = false;
       state.rounds.push({ n: state.round, at: new Date().toISOString(), brief: brief(data), feedback: null, delivered: false });
-      setDraft(carry ? { notes: (carry.notes || []).map(({add,...n}) => n), overall: [carry.text, ...answers].filter(Boolean).join('\n') } : null);
+      const files = {};
+      for (const [key, list] of Object.entries(carry?.files || {})) { const to = key.startsWith('n:') ? key : 'overall'; files[to] = [...(files[to] || []), ...list]; }
+      setDraft(carry ? { files, notes: (carry.notes || []).map(({add,...n}) => n), overall: [carry.text, ...answers].filter(Boolean).join('\n') } : null);
       reminded = false;
       save();
       return json(res, 200, { round: state.round });
@@ -794,7 +857,7 @@ function serve() {
   }
 
   const MIME = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', mjs: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', json: 'application/json; charset=utf-8',
-    svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', ico: 'image/x-icon', woff2: 'font/woff2', woff: 'font/woff', ttf: 'font/ttf', txt: 'text/plain; charset=utf-8' };
+    svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', ico: 'image/x-icon', woff2: 'font/woff2', woff: 'font/woff', ttf: 'font/ttf', pdf: 'application/pdf', txt: 'text/plain; charset=utf-8' };
   function file(res, base, rel) {
     let full = path.join(base, decodeURIComponent(rel));
     if (full !== base && !full.startsWith(base + path.sep)) { res.writeHead(403); return res.end(say('forbidden')); }
@@ -878,40 +941,57 @@ function markdown(review, round) {
   if (f.verdict === 'approve' && !(f.extras || []).length) L.push('', 'Approval is final. Continue according to the original task.');
   else if (f.verdict === 'reject') L.push('', 'Rework the approach using the feedback. Send a new round and wait for the next answer.');
   else L.push('', 'Apply the feedback and send another round. Keep waiting until approval.');
-  if ((f.overall || '').trim()) L.push('', 'Overall: ' + f.overall.trim());
+  const F = f.files || {};
+  if ((f.overall || '').trim() || F.overall) L.push('', 'Overall: ' + ((f.overall || '').trim() || 'see the attached files'), ...fileLines(F.overall, ''));
   if (b.questions.length) {
     L.push('', '## Answers to questions');
     for (const q of b.questions) {
       const a = (f.answers || {})[q.id] || {}, rec = q.recommended ?? 0, picked = a.choice == null ? null : q.options[a.choice];
-      L.push(`- ${q.id}. ${q.title}: ` + (picked ? `**${picked.title}**` + (a.choice === rec ? ' (recommended)' : ` (not recommended; recommended was "${q.options[rec]?.title}")`) : (a.comment || '').trim() ? 'own answer' : f.verdict === 'reject' ? 'unanswered, no choice confirmed' : `no answer: take your recommendation "${q.options[rec]?.title}" and say so in the next round`));
+      L.push(`- ${q.id}. ${q.title}: ` + (picked ? `**${picked.title}**` + (a.choice === rec ? ' (recommended)' : ` (not recommended; recommended was "${q.options[rec]?.title}")`) : (a.comment || '').trim() || F['q:' + q.id] ? 'own answer' : f.verdict === 'reject' ? 'unanswered, no choice confirmed' : `no answer: take your recommendation "${q.options[rec]?.title}" and say so in the next round`));
       if ((a.comment || '').trim()) L.push(`  Comment: ${a.comment.trim()}`);
+      L.push(...fileLines(F['q:' + q.id]));
     }
   }
   /* комментарии к пунктам сделанного из карточек «Посмотрите»: агент отвечает на них в replies, to — ключ c<номер> */
-  const said = Object.entries(f.changeNotes || {}).filter(([, x]) => x && (x.comment || '').trim());
-  if (said.length) { L.push('', '## Comments on what was done'); for (const [id, x] of said) L.push(`- ${id} (item ${x.item} "${x.title}")${x.view ? ', page `' + x.view + '`' : ''}`, `  Comment: ${x.comment.trim()}`); }
-  const back = Object.entries(f.reopened || {}).filter(([, text]) => (text || '').trim());
-  if (back.length) { L.push('', '## Replies to the agent and items sent back for rework'); for (const [id, text] of back) L.push(`- ${id}: ${text.trim()}`); }
+  const said = Object.entries(f.changeNotes || {}).filter(([id, x]) => x && ((x.comment || '').trim() || F['c:' + id]));
+  if (said.length) { L.push('', '## Comments on what was done'); for (const [id, x] of said) L.push(`- ${id} (item ${x.item} "${x.title}")${x.view ? ', page `' + x.view + '`' : ''}`, `  Comment: ${(x.comment || '').trim() || 'see the attached files'}`, ...fileLines(F['c:' + id])); }
+  const words = { ...Object.fromEntries(Object.keys(F).filter(k => k.startsWith('r:')).map(k => [k.slice(2), ''])), ...(f.reopened || {}) };
+  const back = Object.entries(words).filter(([id, text]) => (text || '').trim() || F['r:' + id]);
+  if (back.length) { L.push('', '## Replies to the agent and items sent back for rework'); for (const [id, text] of back) L.push(`- ${id}: ${(text || '').trim() || 'see the attached files'}`, ...fileLines(F['r:' + id])); }
   if ((f.notes || []).length) {
     L.push('', '## Comments on the mockup');
-    for (const n of f.notes) L.push(...noteLines(n));
+    for (const n of f.notes) L.push(...noteLines(n, F));
   }
   /* места, которые агент назвал, а панель на странице не нашла: человек видел экран без рамки */
-  const lost = Object.entries(f.lost || {});
-  if (lost.length) { L.push('', '## Places the panel did not find on the page', 'The person saw these screens without a frame. Fix `view` or `areas` next time: open the page and check the selector.'); for (const [k, x] of lost) L.push(`- ${k}${x.title ? ' "' + x.title + '"' : ''}: \`${JSON.stringify(x.areas)}\` on page \`${x.view}\``); }
-  for (const x of f.extras || []) if ((x.text || '').trim()) L.push('', `Added after sending (${x.n}): ${x.text.trim()}`);
+  const all = Object.entries(f.lost || {}), lost = all.filter(([, x]) => !x.why), away = all.filter(([, x]) => x.why === 'away'), loose = all.filter(([, x]) => ['wide', 'many'].includes(x.why));
+  const spot = ([k, x]) => `- ${k}${x.title ? ' "' + x.title + '"' : ''}: \`${JSON.stringify(x.areas)}\` on page \`${x.view}\``;
+  if (lost.length) L.push('', '## Places the panel did not find on the page', 'The person saw these screens without a frame. Fix `view` or `areas` next time: open the page and check the selector.', ...lost.map(spot));
+  if (away.length) L.push('', '## Screens the person did not reach', 'The page never matched `when`, so no frame was drawn. Check `when` on the live page and say in `way` how to get to the screen.', ...away.map(x => spot(x) + `, when \`${JSON.stringify(x[1].when)}\``));
+  if (loose.length) L.push('', '## Frames that did not point at one place', 'Outline the exact block: a narrower selector or `{ "sel": "...", "text": "words inside it" }`.', ...loose.map(x => spot(x) + (x[1].why === 'wide' ? ': the frame covered the whole screen' : `: ${x[1].n} places match, only the first one was outlined`)));
+  for (const x of f.extras || []) if ((x.text || '').trim() || x.files?.text) L.push('', `Added after sending (${x.n}): ${(x.text || '').trim() || 'see the attached files'}`, ...fileLines(x.files?.text, ''));
   return L.join('\n');
 }
-function noteLines(n) {
+/* приложенные файлы: полный путь, чтобы агент открыл их своим просмотром */
+function fileLines(list, pad = '  ') {
+  return (list || []).filter(f => FILE_NAME.test(f?.file || '')).map(f => `${pad}Attached: ${path.join(DIR, 'files', f.file)}` + (f.marks?.length ? `  (the person drew on it: ${inkColors(f.marks)})` : ''));
+}
+const inkColors = list => [...new Set(list.map(s => s.c || 'red'))].join(', ');
+function noteLines(n, files = {}) {
   const kind = { pin: 'element', area: 'area', text: 'text edit' }[n.kind] || n.kind, L = [];
   L.push(`- ${n.id} (${kind}), page \`${n.view}\`, screen ${n.device}`);
   L.push(`  Place: ${n.quote ? '"' + n.quote + '" ' : ''}\`${n.path}\`` + (n.box ? `, frame ${n.box.w}×${n.box.h} px offset ${n.box.dx},${n.box.dy} from the element` : ''));
+  if (n.screen?.step || n.screen?.head) L.push('  On the screen: ' + [n.screen.step && `step "${n.screen.step}"`, n.screen.head && `heading "${n.screen.head}"`].filter(Boolean).join(', '));
   if (n.context) L.push('  Viewport and scroll: ' + JSON.stringify(n.context));
   if (n.shot && /^[a-f0-9-]+\.png$/.test(n.shot)) L.push('  Screenshot: ' + path.join(DIR, 'shots', n.shot));
   else if (n.kind === 'area' && n.context) L.push('  Screenshot unavailable. Use the saved location.');
   if (n.shot && n.shotMethod !== 'browser') L.push('  Approximate rendering. Verify layout on the live page before editing.');
+  if (n.marks?.length && n.shot && !n.ink?.length) L.push(`  The person drew on this screenshot (${inkColors(n.marks)}): read the marks together with the comment.`);
+  if (n.ink?.length) L.push(n.shot ? `  The person drew on this screenshot (${inkColors([...n.ink, ...(n.marks || [])])}): read the marks together with the comment.`
+    : '  The person drew on the place, but the picture is unavailable. Marks in page px from the top left corner of the frame: ' + n.ink.map(s => { const x = s.p.map(p => p[0]), y = s.p.map(p => p[1]); return s.k === 'arrow' ? `arrow ${s.p[0]} to ${s.p.at(-1)}` : `${s.k === 'pen' ? 'pencil' : 'rectangle'} ${Math.min(...x)},${Math.min(...y)}–${Math.max(...x)},${Math.max(...y)}`; }).join('; '));
+  if (n.attr) L.push(`  This is the "${n.attr === 'value' ? 'value' : 'placeholder'}" attribute of the field, not its content.`);
   if (n.kind === 'text') L.push(`  Before: "${n.before}"`, `  After: "${n.after}"`);
   if ((n.comment || '').trim()) L.push(`  Comment: ${n.comment.trim()}`);
+  L.push(...fileLines(files['n:' + n.uid]));
   return L;
 }
 /* Добавка одним текстом: что человек дослал, пока агент работал */
@@ -925,9 +1005,10 @@ function extraMarkdown(review, round, x) {
       const rec = q.recommended ?? 0, picked = a.choice == null ? null : q.options[a.choice];
       L.push(`- ${q.id}. ${q.title}: ` + (picked ? `**${picked.title}**` + (a.choice === rec ? ' (recommended)' : ` (not recommended; recommended was "${q.options[rec]?.title}")`) : 'own answer'));
       if ((a.comment || '').trim()) L.push(`  Comment: ${a.comment.trim()}`);
+      L.push(...fileLines(x.files?.['q:' + q.id]));
     }
   }
-  if ((x.notes || []).length) { L.push('', '## New comments on the mockup'); for (const n of x.notes) L.push(...noteLines(n)); }
-  if ((x.text || '').trim()) L.push('', 'Overall: ' + x.text.trim());
+  if ((x.notes || []).length) { L.push('', '## New comments on the mockup'); for (const n of x.notes) L.push(...noteLines(n, x.files)); }
+  if ((x.text || '').trim() || x.files?.text) L.push('', 'Overall: ' + ((x.text || '').trim() || 'see the attached files'), ...fileLines(x.files?.text, ''));
   return L.join('\n');
 }

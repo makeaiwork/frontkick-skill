@@ -1,4 +1,4 @@
-import { snapshot } from './snapshot.mjs';
+import { snapshot, inkPath, drawInk, drawMarks, INK } from './snapshot.mjs';
 import { mergeDraft, reconcile, replyIds, hasFeedback, outcomeIssue } from './review.mjs';
 /* Ревью дизайна: панель рядом с макетом. Макет открыт во фрейме с того же адреса, в его страницу ничего не вставляется:
    рамки, метки и окно комментария рисуются здесь, поверх фрейма. Чужой текст выводится только через esc(). */
@@ -39,6 +39,11 @@ import { mergeDraft, reconcile, replyIds, hasFeedback, outcomeIssue } from './re
     pin: '<path d="M4.5 5.5h15v10.5h-9l-4.5 3.5V16h-1.5z"/>',
     area: '<path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16"/>',
     text: '<path d="M5 7V5h14v2M12 5v14M9.5 19h5"/>',
+    clip: '<path d="m19 11.5-7.2 7.2a4.4 4.4 0 0 1-6.2-6.2l7.6-7.6a2.9 2.9 0 0 1 4.1 4.1l-7.5 7.5a1.4 1.4 0 0 1-2-2l6.8-6.8"/>',
+    pen: '<path d="m4.5 19.5 1-4.2L16 4.8a1.9 1.9 0 0 1 2.7 0l.5.5a1.9 1.9 0 0 1 0 2.7L8.7 18.5zM14 6.8l3.2 3.2"/>',
+    arrow: '<path d="M5.5 18.5 18 6M9.5 6H18v8.5"/>', box: '<rect x="4.5" y="6" width="15" height="12" rx="1.5"/>',
+    undo: '<path d="M8.5 5 4.5 9l4 4M5 9h9a5 5 0 0 1 0 10h-3"/>',
+    doc: '<path d="M13.5 3.5H7A1.5 1.5 0 0 0 5.5 5v14A1.5 1.5 0 0 0 7 20.5h10a1.5 1.5 0 0 0 1.5-1.5V8.5zM13.5 3.5v5h5M9 13h6M9 16.5h4"/>',
     layout: '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M14.5 4.5v15"/>',
     foldr: '<path d="m7 6 6 6-6 6M13 6l6 6-6 6"/>', foldl: '<path d="m17 6-6 6 6 6M11 6l-6 6 6 6"/>',
     eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>',
@@ -108,11 +113,11 @@ import { mergeDraft, reconcile, replyIds, hasFeedback, outcomeIssue } from './re
   /* ---------- состояние ---------- */
   let S = null;                                  /* круг с сервера: вопросы агента, его изменения и ответы */
   let D = blank();                               /* черновик человека */
-  let X = { answers: {}, notes: [], text: '' };  /* досылка после отправки: ответы на пропущенные вопросы, новые комментарии к местам и текст */
+  let X = { answers: {}, notes: [], text: '', files: {} };  /* досылка после отправки: ответы на пропущенные вопросы, новые комментарии к местам и текст */
   let cur = null, tool = 'look', preview = '';   /* выбранная строка, инструмент, вариант «показать» */
   let saved = { st: '', at: '' }, saveT = 0, scale = 1;
   const UI = Object.assign({ side: 'right', mode: 'dock', open: true, device: 'fit', last: { desktop: 'fit', tablet: 'ipad', phone: 'iphone' }, frames: true, theme: 'auto' }, read('frontkick-ui'));
-  function blank() { return { answers: {}, notes: [], reopened: {}, seen: [], changeNotes: {}, lost: {}, overall: '', verdict: '' }; }
+  function blank() { return { answers: {}, notes: [], reopened: {}, seen: [], changeNotes: {}, lost: {}, files: {}, overall: '', verdict: '' }; }
   function read(key) { try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return {}; } }
   function keepUI() { try { localStorage.setItem('frontkick-ui', JSON.stringify(UI)); } catch { /* без хранилища настройки живут до закрытия вкладки */ } }
   /* связь с сервером ревью: closed — агент закрыл ревью (команда stop), отвечать больше некому; lost — сервер не отвечает дольше десяти секунд */
@@ -123,7 +128,7 @@ import { mergeDraft, reconcile, replyIds, hasFeedback, outcomeIssue } from './re
   const Q = () => S.brief.questions;
   /* комментарий к пункту сделанного: ключ c<номер>, агент отвечает на него в replies так же, как на комментарий к месту */
   const itemNote = i => (((D.changeNotes || {})['c' + (i + 1)] || {}).comment || '');
-  const itemNotesN = () => Object.values(D.changeNotes || {}).filter(x => (x.comment || '').trim()).length;
+  const itemNotesN = () => Object.entries(D.changeNotes || {}).filter(([id, x]) => (x.comment || '').trim() || D.files?.['c:' + id]).length;
   /* лента «Проверьте сделанное»: ответы агента на прошлые комментарии и то, что он сделал сам, одним списком в любом круге.
      Пункт принят кнопкой «Ок, дальше» (D.seen) или к нему написано замечание; открыть карточку — ещё не принять */
   /* ответ не про сделанное (частично, не сделано, вопрос) в ленту не идёт: сервер такой круг не принимает, а в круге, отправленном до этого правила
@@ -133,7 +138,8 @@ import { mergeDraft, reconcile, replyIds, hasFeedback, outcomeIssue } from './re
   const asks = () => S.brief.replies.map((r, i) => isAsk(r) ? ['r', i] : null).filter(Boolean);
   /* вопрос по комментариям прошлого круга: re — id комментария или список id */
   const reOf = q => [].concat(q.re || []).filter(x => typeof x === 'string' && x);
-  const walkNote = (kind, i) => (kind === 'r' ? D.reopened[S.brief.replies[i].to] || '' : itemNote(i)).trim();
+  const walkKey = (kind, i) => (kind === 'r' ? 'r:' + S.brief.replies[i].to : 'c:c' + (i + 1));
+  const walkNote = (kind, i) => (kind === 'r' ? D.reopened[S.brief.replies[i].to] || '' : itemNote(i)).trim() || fileLabel(walkKey(kind, i));
   const walkOk = (kind, i) => (D.seen || []).includes(kind + i);
   const walkDone = () => walk().filter(([k, i]) => walkNote(k, i) || walkOk(k, i)).length;
   /* ответ на вопрос: выбранный вариант или свой текст в поле «Свой вариант или комментарий» */
@@ -141,9 +147,9 @@ import { mergeDraft, reconcile, replyIds, hasFeedback, outcomeIssue } from './re
   /* досылка: пока агент работает, на вопрос, ушедший без ответа, можно ответить; такие ответы копятся в X до кнопки «Дослать агенту» */
   /* дослать можно до окончательного принятия */
   const after = () => S.status === 'working';
-  const canAdd = q => after() && gone !== 'closed' && !has(D.answers[q.id]);
+  const canAdd = q => after() && gone !== 'closed' && !has(D.answers[q.id]) && !D.files?.['q:' + q.id];
   const ansOf = q => (canAdd(q) ? X.answers[q.id] : D.answers[q.id]) || {};
-  const answered = q => has(ansOf(q));
+  const answered = q => has(ansOf(q)) || filesOf('q:' + q.id).length > 0;
   const extraKey = () => `frontkick-extra:${S.id}:${S.round}`;
   const keepX = () => scheduleSave();
   /* досланные тексты круга. Диктовка macOS и подсказки клавиатуры бывают, вставляют фразу ещё раз в поле, которое после отправки снова в фокусе:
@@ -151,7 +157,7 @@ import { mergeDraft, reconcile, replyIds, hasFeedback, outcomeIssue } from './re
   const sentKey = round => `frontkick-sent:${S.id}:${round}`;
   const sentTexts = round => { try { return JSON.parse(localStorage.getItem(sentKey(round))) || []; } catch { return []; } };
   const wasSent = (text, round) => !!text.trim() && sentTexts(round).includes(text.trim());
-  const extraN = () => Q().filter(q => canAdd(q) && has(X.answers[q.id])).length;
+  const extraN = () => Q().filter(q => canAdd(q) && answered(q)).length;
   /* ставить комментарии можно и в открытом круге, и пока агент работает: новые уйдут досылкой */
   const canMark = () => (S.status === 'review' || after()) && gone !== 'closed';
   const mine = n => live() || !!n.add;
@@ -175,14 +181,14 @@ import { mergeDraft, reconcile, replyIds, hasFeedback, outcomeIssue } from './re
   const differs = () => JSON.stringify(currentDraft()) !== JSON.stringify(base);
   function cleanDraft(state) {
     const { _version, _round, _phase, ...d } = state.draft || {};
-    return Object.assign(state.status === 'review' ? blank() : {answers:{}, notes:[], text:''}, d);
+    return Object.assign(state.status === 'review' ? blank() : {answers:{}, notes:[], text:'', files:{}}, d);
   }
   function applyDraft(d) {
     if (live()) {
       for (const n of D.notes) {
         if (n.kind !== 'text' || n.view !== loc()) continue;
         const el = find(n.path);
-        if (!editing && el && !el.children.length && flat(el.innerText) === flat(n.after)) el.textContent = n.before;
+        if (!editing && el && textIn(el, n.attr) === flat(n.after)) setText(el, n.attr, n.before);
       }
       D = d;
     } else {
@@ -191,7 +197,7 @@ import { mergeDraft, reconcile, replyIds, hasFeedback, outcomeIssue } from './re
       D.notes = [...D.notes, ...X.notes];
     }
     if (cur && !curItem()) cur = null;
-    dirty = true; reapplyText();
+    dirty = true; sameAt = new Map(); reapplyText();
   }
   function receive(state) {
     if (state.session !== S.session || state.round !== S.round || state.status !== S.status ||
@@ -217,6 +223,7 @@ import { mergeDraft, reconcile, replyIds, hasFeedback, outcomeIssue } from './re
     draw();
   }
   function changed() {
+    sameAt = new Map();   /* правка заголовка меняет ответ на «тот же ли экран» */
     if (!live()) { X.notes = D.notes.filter(n => n.add); keepX(); drawFacts(); return drawExtra(); }
     scheduleSave(); drawFacts();
   }
@@ -419,13 +426,15 @@ import { mergeDraft, reconcile, replyIds, hasFeedback, outcomeIssue } from './re
       fwin().addEventListener('keydown', onKey, true);
       fwin().addEventListener('click', newTab);
       fwin().addEventListener('auxclick', newTab);
+      /* файл, брошенный мимо панели, не должен открыться вместо макета */
+      for (const type of ['dragover', 'drop']) fwin().addEventListener(type, e => { if (hasFiles(e) && !e.defaultPrevented) { e.preventDefault(); e.dataTransfer.dropEffect = 'none'; } });
       const child = fwin(), open = child.open.bind(child);
       child.open = (url, target, features) => {
         const panel = (!target || target === '_blank') && panelLink(url);
         return open(panel || url, target, features);
       };
-      watcher?.disconnect(); watcher = new MutationObserver(() => { dirty = true; });
-      watcher.observe(fdoc().documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'hidden', 'style'] });
+      watcher?.disconnect(); sameAt = new Map(); watcher = new MutationObserver(() => { dirty = true; sameAt = new Map(); });
+      watcher.observe(fdoc().documentElement, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'hidden', 'style', 'open', 'aria-current'] });
       fwin().addEventListener('scroll', () => { dirty = true; }, true);
       fwin().addEventListener('hashchange', () => { dirty = true; draw(); });
     } catch { toast(t('frame_foreign')); }
@@ -498,12 +507,49 @@ import { mergeDraft, reconcile, replyIds, hasFeedback, outcomeIssue } from './re
     return { width:w.innerWidth, height:w.innerHeight, x:w.scrollX, y:w.scrollY, scroll, details,
       modal:modal && pathOf(modal), device:UI.device, env:env(), rect };
   }
+  const flat = text => String(text || '').replace(/\s+/g, ' ').trim();
+  const shown = el => el.getClientRects().length > 0 && fwin().getComputedStyle(el).visibility !== 'hidden';
+  /* Экран, на котором стоит элемент: заголовок над ним (или внутри него) и текущий шаг. У анкеты в несколько шагов адрес один,
+     и путь к элементу подходит к любому шагу; различает их только это */
+  function screenOf(el) {
+    const line = x => (x.innerText || x.textContent || '').split('\n').map(flat).find(Boolean)?.slice(0, 90) || '';
+    let head = '';
+    for (const h of (modalOf(el) || fdoc()).querySelectorAll('h1,h2,h3,[role="heading"]')) {
+      if (!shown(h)) continue;
+      if (el.contains(h)) { head = line(h); break; }
+      if (el.compareDocumentPosition(h) & 4) break;
+      head = line(h);
+    }
+    const step = [...fdoc().querySelectorAll('[aria-current="step"]')].find(shown);
+    return { head, step: step ? line(step) : '' };
+  }
+  /* заголовок, который человек сам поправил на месте, остаётся тем же экраном */
+  const unedited = text => { const e = D.notes.find(n => n.kind === 'text' && flat(n.after) === text); return e ? flat(e.before) : text; };
+  let sameAt = new Map();   /* ответ на «тот же ли экран»: живёт до следующего изменения страницы */
+  function sameScreen(n, el) {
+    if (!n.screen) return true;
+    const key = n.uid || n.id, old = sameAt.get(key);
+    if (old && old.el === el) return old.ok;
+    const now = screenOf(el), was = n.screen, text = n.hold ? n.hold.text : n.quote || '';
+    const ok = was.step && now.step && was.step !== now.step ? false
+      : unedited(was.head) === unedited(now.head) || (text.length >= 12 && text === textOf(el));
+    sameAt.set(key, { el, ok }); return ok;
+  }
+  /* элемент, за который держится комментарий, если на странице открыт тот же экран */
   function areaAnchor(n) {
-    const el = n.context ? fdoc()?.querySelector(n.path) : find(n.path);
-    if (!el || !n.context) return el;
-    const modal = n.context.modal;
+    const el = n.context && !n.screen ? fdoc()?.querySelector(n.path) : find(n.hold ? n.hold.path : n.path);
+    if (!el) return null;
+    const modal = n.context?.modal;
     if (modal && !el.closest(modal)?.getClientRects().length) return null;
-    return el;
+    return sameScreen(n, el) ? el : null;
+  }
+  /* прямоугольник комментария относительно элемента, за который он держится */
+  const boxOf = n => (n.box && n.hold ? { ...n.box, dx: n.hold.dx, dy: n.hold.dy } : n.box);
+  const boxed = (a, b) => (b ? { l: a.left + b.dx, t: a.top + b.dy, r: a.left + b.dx + b.w, b: a.top + b.dy + b.h } : { l: a.left, t: a.top, r: a.right, b: a.bottom });
+  /* видимая часть; область, которую обвели шире прокручиваемого блока, не обрезается по его краю (spill) */
+  function visibleBox(r, el, spill) {
+    const c = clipOf(el); if (spill) { c.l -= spill.l; c.t -= spill.t; c.r += spill.r; c.b += spill.b; }
+    return inter(r, c);
   }
   function restore(n) {
     const c = n.context;
@@ -520,45 +566,75 @@ import { mergeDraft, reconcile, replyIds, hasFeedback, outcomeIssue } from './re
   }
   function noteRect(n) {
     /* комментарий прошлого круга: его места может уже не быть, тогда метка встаёт на блок, в котором оно было */
-    const exact = areaAnchor(n), el = exact || (n.old && !n.context?.modal ? find(n.path, true) : null); if (!el) return null;
+    const exact = areaAnchor(n), near = exact || !n.old || n.context?.modal ? null : find(n.path, true), el = exact || (near && sameScreen(n, near) ? near : null); if (!el) return null;
     if (!exact) { const b = el.getBoundingClientRect(); return inter({ l: b.left, t: b.top, r: b.right, b: b.bottom }, clipOf(el)); }
     let a = el.getBoundingClientRect();
     if ((!a.width && !a.height && el !== fdoc().body) || fwin().getComputedStyle(el).visibility === 'hidden') return null;
     /* правка текста: метка встаёт у самих слов, а не у края широкого блока */
-    if (n.kind === 'text') { const range = fdoc().createRange(); range.selectNodeContents(el); const t = range.getBoundingClientRect(); if (t.width) a = t; }
-    const r = n.box ? { l: a.left + n.box.dx, t: a.top + n.box.dy, r: a.left + n.box.dx + n.box.w, b: a.top + n.box.dy + n.box.h } : { l: a.left, t: a.top, r: a.right, b: a.bottom };
-    return inter(r, clipOf(el));
+    if (n.kind === 'text') { const w = wordsRect(el); if (w) a = { left: w.l, top: w.t, right: w.r, bottom: w.b }; }
+    return visibleBox(boxed(a, boxOf(n)), (n.hold && find(n.path)) || el, n.hold?.spill);
+  }
+  /* то же место без обрезки по видимой части: по нему стоят окно комментария и рисунок, даже когда область уехала за край */
+  /* сами слова, а не весь блок во всю ширину */
+  const paint = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  function wordsRect(el) {
+    const attr = attrOf(el);
+    if (attr) {
+      /* надпись внутри поля: своего прямоугольника у неё нет, считаем по шрифту и отступам */
+      const b = el.getBoundingClientRect(), cs = fwin().getComputedStyle(el), n = v => parseFloat(v) || 0, k = b.width / (el.offsetWidth || b.width) || 1;
+      paint.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+      const pl = n(cs.paddingLeft) + n(cs.borderLeftWidth), pr = n(cs.paddingRight) + n(cs.borderRightWidth), room = Math.max(8, b.width / k - pl - pr), w = Math.min(room, paint.measureText(el.getAttribute(attr) || '').width + 2), h = n(cs.fontSize) * 1.35;
+      const mid = /center/.test(cs.textAlign) || attr === 'value', l = b.left + k * (mid ? pl + (room - w) / 2 : /right|end/.test(cs.textAlign) ? pl + room - w : pl);
+      const top = el.tagName === 'TEXTAREA' ? b.top + k * (n(cs.paddingTop) + n(cs.borderTopWidth)) : b.top + (b.height - h * k) / 2;
+      return { l, t: top, r: l + w * k, b: top + h * k };
+    }
+    const range = fdoc().createRange(); range.selectNodeContents(el); const r = range.getBoundingClientRect(); return r.width ? { l: r.left, t: r.top, r: r.right, b: r.bottom } : null;
+  }
+  /* надпись-свойство: плейсхолдер пустого поля или подпись кнопки <input>; у остального текст лежит внутри элемента */
+  const attrOf = el => (el.matches?.('input[type="button"],input[type="submit"],input[type="reset"]') ? (el.getAttribute('value') ? 'value' : '') : el.matches?.('input,textarea') && el.getAttribute('placeholder') && !el.value ? 'placeholder' : '');
+  const textIn = (el, attr) => flat(attr ? el.getAttribute(attr) : el.innerText);
+  const setText = (el, attr, text) => { if (attr) el.setAttribute(attr, text); else if (!el.children.length) el.textContent = text; else return false; return true; };
+  function fullRect(target) {
+    const el = target === picking ? target.hold?.el || target.el : areaAnchor(target);
+    return el && el.isConnected && el.getClientRects().length ? boxed(el.getBoundingClientRect(), boxOf(target)) : null;
   }
   /* то же для заметки, которая ещё пишется; words — у самих слов, как у сохранённой правки текста */
   function pickRect(words) {
-    const el = picking && picking.el; if (!el || !el.isConnected) return null;
-    let a = el.getBoundingClientRect(); const b = picking.box;
-    if (words) { const range = fdoc().createRange(); range.selectNodeContents(el); const t = range.getBoundingClientRect(); if (t.width) a = t; }
-    return inter(b ? { l: a.left + b.dx, t: a.top + b.dy, r: a.left + b.dx + b.w, b: a.top + b.dy + b.h } : { l: a.left, t: a.top, r: a.right, b: a.bottom }, clipOf(el));
+    const el = picking && (picking.hold?.el || picking.el); if (!el || !el.isConnected) return null;
+    let a = el.getBoundingClientRect();
+    if (words) { const w = wordsRect(el); if (w) a = { left: w.l, top: w.t, right: w.r, bottom: w.b }; }
+    return visibleBox(boxed(a, boxOf(picking)), picking.el, picking.hold?.spill);
   }
   /* из координат страницы макета в координаты этого окна */
   function out(r, pad = 0) { const f = frame.getBoundingClientRect(); return { l: f.left + r.l * scale - pad, t: f.top + r.t * scale - pad, w: (r.r - r.l) * scale + pad * 2, h: (r.b - r.t) * scale + pad * 2 }; }
   /* номер заметки: снаружи у правого верхнего угла места, чтобы не закрывать то, что комментируют или правят;
      у правого края макета — над углом */
-  function pinAt(o) {
+  function pinAt(o, gap = 4) {
     const f = frame.getBoundingClientRect(), right = Math.min(f.right, innerWidth), w = 30;
-    return o.l + o.w + 4 + w <= right ? { l: o.l + o.w + 4, t: o.t - 1 } : { l: Math.max(o.l, o.l + o.w - w), t: o.t - 26 };
+    return o.l + o.w + gap + w <= right ? { l: o.l + o.w + gap, t: o.t - 1 } : { l: Math.max(o.l, o.l + o.w - w), t: o.t - 26 };
   }
   function put(el, o) { el.style.translate = `${Math.round(o.l)}px ${Math.round(o.t)}px`; if (o.w != null) { el.style.width = Math.round(o.w) + 'px'; el.style.height = Math.round(o.h) + 'px'; } }
-  function areasOf(item) {
-    return (item.areas || []).map(a => {
-      const sels = [].concat(typeof a === 'string' ? a : a.sel); let list = [];
-      for (const sel of sels) { try { list = [...fdoc().querySelectorAll(sel)]; } catch { list = []; } if (list.length) break; }
-      return a.all ? list : list.slice(0, 1);
-    }).filter(list => list.length);
+  /* видимые элементы по селектору и, если дан text, со словами внутри: из вложенных друг в друга остаётся самый внутренний */
+  const HEADS = 'h1,h2,h3,[role="heading"],[aria-current]:not([aria-current="false"])';
+  function placesOf(a) {
+    const want = typeof a === 'string' ? '' : flat(a.text).toLowerCase();
+    for (const sel of [].concat(typeof a === 'string' ? a : a.sel || HEADS)) {
+      let list; try { list = [...fdoc().querySelectorAll(sel)].filter(shown); } catch { continue; }
+      if (want) { list = list.filter(el => flat(el.innerText).toLowerCase().includes(want)); list = list.filter(el => !list.some(x => x !== el && el.contains(x))); }
+      if (list.length) return list;
+    }
+    return [];
   }
+  const areasOf = item => (item.areas || []).map(a => { const list = placesOf(a); return a.all ? list : list.slice(0, 1); }).filter(list => list.length);
+  /* тот ли экран открыт: у приложения с одним адресом на все шаги агент называет признак экрана в when */
+  const onScreen = item => !item.when || placesOf(item.when).length > 0;
   /* место открытой строки на странице: рамка агента, иначе метка комментария, на который он отвечает */
   function placeEl(exact) {
     const item = curItem(); if (!item) return null;
     if (cur.kind === 'n') return (item.view || '/') === loc() ? areaAnchor(item) : null;
-    if (norm(preview || viewOf(cur.kind, item) || S.entry) !== loc()) return null;
+    if (norm(preview || viewOf(cur.kind, item) || S.entry) !== loc() || !onScreen(item)) return null;
     const olds = cur.kind === 'r' ? replyIds(item) : cur.kind === 'q' ? reOf(item) : [];
-    return (areasOf(item)[0] || [])[0] || olds.map(id => find((oldNote(id) || {}).path, !exact)).find(Boolean) || null;
+    return (areasOf(item)[0] || [])[0] || olds.map(id => { const n = oldNote(id) || {}; return n.screen ? areaAnchor(n) : find(n.path, !exact); }).find(Boolean) || null;
   }
   function scrollToCur(exact) {
     try {
@@ -566,7 +642,7 @@ import { mergeDraft, reconcile, replyIds, hasFeedback, outcomeIssue } from './re
       if (note?.context && (!note.context.modal || areaAnchor(note))) restore(note);
       const el = placeEl(exact);
       if (!el || !el.getClientRects().length) return false;
-      reveal(el, note?.box);
+      reveal(el, note && boxOf(note));
       if (note && spotlight?.pending === (note.uid || note.id)) highlightArea(note);
       return true;
     } catch { return false; }
@@ -587,18 +663,23 @@ import { mergeDraft, reconcile, replyIds, hasFeedback, outcomeIssue } from './re
   }
 
   /* ---------- метки поверх макета: каждый кадр ---------- */
-  let dirty = true, cache = { rings: [], spots: [], tag: '', notes: [] };
+  let dirty = true, cache = { rings: [], spots: [], tag: '', notes: [], away: null };
   const ringEls = [], noteEls = {};
   const hov = mark('hov'), drag = mark('box');
   const ghost = Object.assign(document.createElement('span'), { className: 'pin cur new', hidden: true }); ghost.setAttribute('aria-hidden', 'true'); pinsEl.append(ghost);
   function mark(cls) { const el = document.createElement('div'); el.className = cls; el.hidden = true; marks.append(el); return el; }
   function recache() {
-    dirty = false; cache = { rings: [], spots: [], tag: '', notes: [] };
+    const wasAway = cache.away;
+    dirty = false; cache = { rings: [], spots: [], tag: '', notes: [], away: null };
     if (!S) return;
     try {
       const item = curItem(), here = loc();
       const expected = item && (preview || viewOf(cur.kind, item) || S.entry || '/');
-      const onView = !!expected && here === norm(expected);
+      const onPage = !!expected && here === norm(expected), onView = onPage && onScreen(item);
+      if (onView && item.when) { met.add(cur.kind + ':' + cur.id); if (missed[cur.kind + ':' + cur.id]?.why === 'away') delete missed[cur.kind + ':' + cur.id]; }
+      if (item && onPage && !onView) cache.away = item;
+      /* человек дошёл до нужного экрана: рамка появляется, страница прокручивается к ней */
+      else if (wasAway && wasAway === item && onView) { seekUntil = Date.now() + 2500; }
       if (onView && UI.frames && (cur.kind === 'q' || cur.kind === 'c' || (cur.kind === 'r' && item.areas))) {
         cache.rings = areasOf(item); cache.tag = cur.kind === 'q' ? String(Q().indexOf(item) + 1) : '';
       }
@@ -618,10 +699,42 @@ import { mergeDraft, reconcile, replyIds, hasFeedback, outcomeIssue } from './re
     } catch { /* фрейм ещё грузится */ }
   }
   let lostAt = 0;
+  /* что агент узнаёт о своих рамках при отправке: экран из when так и не открылся (away), рамка заняла весь экран (wide),
+     под селектор подошло несколько мест (many). Живёт в этой вкладке: у каждой вкладки свой открытый экран */
+  const missed = {}, met = new Set();   /* met — экраны, до которых человек дошёл */
+  /* строка в карточке: место есть, но на другом экране с тем же адресом */
+  function awaySync() {
+    const el = panel.querySelector('.it.cur .away'); if (!el) return;
+    let text = '';
+    if (cache.away) {
+      const item = cache.away, name = typeof item.when === 'object' ? flat(item.when.text) : '';
+      text = (name ? t('away_named', { name }) : t('away')) + (item.way ? ' ' + t('away_way', { way: item.way }) : '');
+      const key = cur.kind + ':' + cur.id;
+      if (!missed[key] && !met.has(key)) missed[key] = { why: 'away', view: item.view || S.entry || '/', areas: item.areas, when: item.when, title: item.title || item.to || '' };
+    } else if (cur.kind === 'n') {
+      const n = curItem();
+      if (n?.screen && (n.view || '/') === loc() && !areaAnchorSafe(n)) { const name = n.screen.step || n.screen.head; text = name ? t('note_away', { name }) : t('missing_area'); }
+    }
+    if (el.dataset.text !== text) { el.dataset.text = text; el.hidden = !text; el.lastChild.textContent = text; }
+  }
+  const areaAnchorSafe = n => { try { return areaAnchor(n); } catch { return null; } };
+  let looseAt = 0;
+  function looseSync() {
+    if (Date.now() - looseAt < 1000 || !cache.rings.length || !cur || cur.kind === 'n') return;
+    looseAt = Date.now();
+    try {
+      const item = curItem(), key = cur.kind + ':' + cur.id, w = fwin(), r = rectOf(cache.rings[0]); if (!item || !r) return;
+      const wide = r.r - r.l > w.innerWidth * 0.6 && r.b - r.t > w.innerHeight * 0.95;
+      const many = Math.max(0, ...(item.areas || []).filter(a => !a.all).map(a => placesOf(a).length));
+      if (wide || many > 1) missed[key] = { why: wide ? 'wide' : 'many', n: many, view: item.view || S.entry || '/', areas: item.areas, title: item.title || item.to || '' };
+      else if (missed[key]?.why !== 'away') delete missed[key];
+    } catch { /* фрейм перезагружается */ }
+  }
   function lostSync() {
-    const on = !!lostAt && Date.now() - lostAt > 2500, el = panel.querySelector('.it.cur .lost'), tell = on && !cache.spots.some(n => noteRectSafe(n));
+    awaySync(); looseSync();
+    const on = !!lostAt && Date.now() - lostAt > 2500, el = panel.querySelector('.it.cur .lost:not(.away)'), tell = on && !cache.spots.some(n => noteRectSafe(n));
     if (el && el.hidden === tell) el.hidden = !tell;
-    if (on && cur && live()) { const key = cur.kind + ':' + cur.id, box = D.lost || (D.lost = {}); if (!box[key]) { const item = curItem(); box[key] = { view: preview || viewOf(cur.kind, item) || S.entry || '/', areas: item.areas, title: item.title || item.to || '' }; changed(); } }
+    if (on && cur && live() && !cache.away) { const key = cur.kind + ':' + cur.id, box = D.lost || (D.lost = {}); if (!box[key]) { const item = curItem(); box[key] = { view: preview || viewOf(cur.kind, item) || S.entry || '/', areas: item.areas, title: item.title || item.to || '' }; changed(); } }
   }
   function noteRectSafe(n) { try { return noteRect(n); } catch { return null; } }
   // Only an explicit jump to an area briefly reveals its outline.
@@ -632,8 +745,7 @@ import { mergeDraft, reconcile, replyIds, hasFeedback, outcomeIssue } from './re
   }
   function tick() {
     if (S && lastView !== loc()) {
-      lastView = loc(); dirty = true; lostAt = 0;
-      if (picking && picking.view && picking.view !== lastView) { closeComposer(); toast(t('stale_area')); }
+      lastView = loc(); dirty = true; lostAt = 0; sameAt = new Map();
       if (lastView) { reapplyText(); draw(); }
     }
     if (seekUntil && Date.now() > seekUntil) dirty = true;
@@ -667,7 +779,7 @@ import { mergeDraft, reconcile, replyIds, hasFeedback, outcomeIssue } from './re
         k.pin.classList.toggle('cur', !!on);
         const label = t('note_n', { n: n.n });
         if (k.pin.getAttribute('aria-label') !== label) k.pin.setAttribute('aria-label', label);
-        put(k.pin, pinAt(o));
+        put(k.pin, pinAt(o, n.kind === 'text' ? 8 : 6));
         const hide = n.kind === 'area'
           ? !(on && spotlight?.key === (n.uid || n.id) && performance.now() < spotlight.until)
           : n.kind === 'pin' && !on;
@@ -681,10 +793,10 @@ import { mergeDraft, reconcile, replyIds, hasFeedback, outcomeIssue } from './re
       }
       /* место, к которому человек пишет заметку прямо сейчас: рамка и номер будущей заметки сразу на нём */
       const pr = picking ? pickRect() : null, area = !!(picking && picking.box);
-      const hr = picking ? (area ? null : editing ? pickRect(true) : pr) : hovEl && hovEl.isConnected ? inter(rectOf([hovEl]) || { l: 0, t: 0, r: 0, b: 0 }, clipOf(hovEl)) : null;
-      hov.hidden = !hr; if (hr) put(hov, out(hr, 2));
-      if (area) { drag.hidden = !pr; if (pr) put(drag, out(pr)); } else if (!dragFrom) drag.hidden = true;
-      const nr = picking && !(editing && editing.was) ? (editing ? pickRect(true) : pr) : null;
+      const hr = picking ? (area ? null : editing ? pickRect(true) : pr) : hovEl && hovEl.isConnected ? inter((tool === 'text' && wordsRect(hovEl)) || rectOf([hovEl]) || { l: 0, t: 0, r: 0, b: 0 }, clipOf(hovEl)) : null, snug = !!editing || (!picking && tool === 'text');
+      hov.hidden = !hr; hov.classList.toggle('ed', snug); if (editing?.attr) placeFieldEd(); hov.classList.toggle('idle', snug && !editing); if (hr) put(hov, out(hr, snug ? 5 : 2));
+      if (area && !dragFrom) { drag.hidden = !pr; if (pr) put(drag, out(pr)); } else if (!dragFrom) drag.hidden = true;
+      const nr = picking && !editing ? pr : null;   /* пока правят слова, номер не мешает: он встанет после сохранения */
       ghost.hidden = !nr;
       if (nr) {
         const o = out(nr), label = String(nextN());
@@ -694,6 +806,8 @@ import { mergeDraft, reconcile, replyIds, hasFeedback, outcomeIssue } from './re
     } catch { /* фрейм перезагружается */ }
     for (let i = used; i < ringEls.length; i++) ringEls[i].hidden = true;
     if (!composer.hidden) placeComposer();
+    placeSideTip(); placeFileTip();
+    try { placeInk(); } catch { /* фрейм перезагружается */ }
     requestAnimationFrame(tick);
   }
 
@@ -728,32 +842,69 @@ import { mergeDraft, reconcile, replyIds, hasFeedback, outcomeIssue } from './re
     const p = toFrame(e); let el = fdoc().elementFromPoint(p.x, p.y);
     if (!el || el === fdoc().body || el === fdoc().documentElement) return null;
     const svg = el.closest('svg'); if (svg) el = svg.parentElement || svg;
+    if (tool === 'text' && el.matches('input,textarea,select')) return attrOf(el) ? el : null;
     if (tool === 'text') { while (el && el !== fdoc().body && ![...el.childNodes].some(n => n.nodeType === 3 && n.nodeValue.trim())) el = el.parentElement; if (!el || el === fdoc().body || el.innerHTML.length > 2000) return null; }
     return el;
   }
   capture.addEventListener('pointermove', e => {
+    if (stroke) return drawMove(e);
     if (dragFrom) { const p = toFrame(e), r = { l: Math.min(p.x, dragFrom.x), t: Math.min(p.y, dragFrom.y), r: Math.max(p.x, dragFrom.x), b: Math.max(p.y, dragFrom.y) }; dragFrom.rect = r; drag.hidden = false; put(drag, out(r)); return; }
     hovEl = tool === 'area' || picking ? null : pick(e);
   });
   capture.addEventListener('pointerleave', () => { hovEl = null; });
-  capture.addEventListener('pointerdown', e => { if (tool === 'area' && e.button === 0) { closeComposer(); dragFrom = toFrame(e); try { capture.setPointerCapture(e.pointerId); } catch { /* указатель уже отпущен */ } } });
-  capture.addEventListener('pointercancel', () => { dragFrom = null; drag.hidden = true; });
+  capture.addEventListener('pointerdown', e => { if (e.button !== 0) return; if (picking && inkTool) return drawStart(e); if (tool === 'area') { dragFrom = toFrame(e); try { capture.setPointerCapture(e.pointerId); } catch { /* указатель уже отпущен */ } } });
+  /* За что держится область. Под ней смотрим сетку точек: шапка и боковая полоса стоят на месте, а содержимое прокручивается.
+     Область едет вместе с содержимым, если оно занимает хотя бы треть. hold — самый крупный элемент целиком внутри области
+     (по нему же узнаём экран), el — блок вокруг неё, не выше того, что прокручивается */
+  const scrolls = el => /(auto|scroll|overlay)/.test(fwin().getComputedStyle(el).overflowY) && el.scrollHeight > el.clientHeight + 1;
+  function scrollerOf(el) { for (let p = el; p && p !== fdoc().documentElement; p = p.parentElement) if (scrolls(p) && (p !== fdoc().body || fwin().getComputedStyle(fdoc().documentElement).overflowY !== 'visible')) return p; return null; }
+  function holdArea(r) {
+    const doc = fdoc(), w = fwin(), root = doc.documentElement, hits = [];
+    const pageMoves = doc.scrollingElement.scrollHeight > w.innerHeight + 1;
+    for (let i = 0; i < 5; i++) for (let j = 0; j < 5; j++) {
+      let el = doc.elementFromPoint(r.l + (r.r - r.l) * (i + .5) / 5, r.t + (r.b - r.t) * (j + .5) / 5);
+      el = el && (el.closest('svg') || el); if (!el || el === root) continue;
+      const box = scrollerOf(el); let still = !box && !pageMoves;
+      for (let p = el; p && p !== box && p !== root; p = p.parentElement) if (/fixed|sticky/.test(w.getComputedStyle(p).position)) still = true;
+      hits.push({ el, box, still, mid: Math.abs(i - 2) + Math.abs(j - 2) });
+    }
+    if (!hits.length) return { el: doc.body, hold: null };
+    const moving = hits.filter(h => !h.still); let list = moving.length * 3 >= hits.length ? moving : hits.filter(h => h.still);
+    const boxes = [...new Set(list.map(h => h.box))], count = b => list.filter(h => h.box === b).length;
+    const box = boxes.reduce((a, b) => (count(b) > count(a) ? b : a)); list = list.filter(h => h.box === box).sort((a, b) => a.mid - b.mid);
+    const within = el => { const b = el.getBoundingClientRect(); return b.width > 0 && b.height > 0 && b.left >= r.l - 2 && b.top >= r.t - 2 && b.right <= r.r + 2 && b.bottom <= r.b + 2; };
+    const around = el => { const b = el.getBoundingClientRect(); return b.left <= r.l && b.top <= r.t && b.right >= r.r && b.bottom >= r.b; };
+    let best = null, size = 0;
+    for (const h of list) {
+      if (h.el === box || !within(h.el)) continue;
+      let el = h.el; while (el.parentElement && el.parentElement !== box && within(el.parentElement)) el = el.parentElement;
+      const b = el.getBoundingClientRect(); if (b.width * b.height > size) { size = b.width * b.height; best = el; }
+    }
+    let el = best || list[0].el; const modal = modalOf(el);
+    if (el === box) el = [...box.children].find(c => c.getBoundingClientRect().bottom > r.t && !/fixed|sticky/.test(w.getComputedStyle(c).position)) || box;
+    const from = best || el;
+    // A margin around a dialog belongs to that dialog, even outside its edges.
+    while (el !== doc.body && el !== modal && !around(el) && el.parentElement && el.parentElement !== box) el = el.parentElement;
+    const a = from.getBoundingClientRect(), c = clipOf(el), over = x => Math.max(0, Math.ceil(x));
+    const spill = { l: over(c.l - r.l), t: over(c.t - r.t), r: over(r.r - c.r), b: over(r.b - c.b) };
+    return { el, hold: { el: from, dx: Math.round(r.l - a.left), dy: Math.round(r.t - a.top), ...(spill.l || spill.t || spill.r || spill.b ? { spill } : {}) } };
+  }
+  /* поле комментария не теряет фокус, пока человек рисует */
+  capture.addEventListener('mousedown', e => { if (picking) e.preventDefault(); });
+  capture.addEventListener('pointercancel', () => { stroke = null; dragFrom = null; drag.hidden = true; });
   capture.addEventListener('pointerup', e => {
+    if (stroke) return drawEnd();
     if (!dragFrom) return;
     const r = dragFrom.rect && inter(dragFrom.rect, {l:0,t:0,r:fwin().innerWidth,b:fwin().innerHeight}); dragFrom = null; drag.hidden = true;
     if (!r || r.r - r.l < 8 || r.b - r.t < 8) return;
-    /* область держится за самый глубокий элемент, который её целиком содержит: так рамка едет вместе с прокруткой */
-    let el = fdoc().elementFromPoint((r.l + r.r) / 2, (r.t + r.b) / 2) || fdoc().body;
-    // A margin around a dialog belongs to that dialog, even outside its edges.
-    const modal = modalOf(el);
-    for (; el.parentElement && el !== fdoc().body && el !== modal; el = el.parentElement) { const b = el.getBoundingClientRect(); if (b.left <= r.l && b.top <= r.t && b.right >= r.r && b.bottom >= r.b) break; }
-    const a = el.getBoundingClientRect();
-    openComposer({ kind: 'area', el, box: { dx: Math.round(r.l - a.left), dy: Math.round(r.t - a.top), w: Math.round(r.r - r.l), h: Math.round(r.b - r.t) }, rect: r });
+    kept = picking ? { text: composer.querySelector('textarea').value, files: picking.files } : null;
+    const { el, hold } = holdArea(r), a = el.getBoundingClientRect();
+    openComposer({ kind: 'area', el, box: { dx: Math.round(r.l - a.left), dy: Math.round(r.t - a.top), w: Math.round(r.r - r.l), h: Math.round(r.b - r.t) }, hold, rect: r });
   });
   capture.addEventListener('click', e => {
-    if (tool === 'area') return;
+    if (tool === 'area' || (picking && inkTool) || drewAt > performance.now() - 300) return;
     const el = pick(e); if (!el) return;
-    if (tool === 'pin') openComposer({ kind: 'pin', el }); else startEdit(el);
+    if (tool === 'pin') openComposer({ kind: 'pin', el }); else startEdit(el, toFrame(e));
   });
   capture.addEventListener('wheel', e => {
     const p = toFrame(e); let el = fdoc().elementFromPoint(p.x, p.y);
@@ -762,45 +913,331 @@ import { mergeDraft, reconcile, replyIds, hasFeedback, outcomeIssue } from './re
   }, { passive: true });
 
   function openComposer(target) {
-    picking = { ...target, view:loc() }; hovEl = null;
+    /* место записывается сразу: если страница потом уйдёт на другой шаг, комментарий всё равно сохранится с тем, что обвели */
+    const held = target.hold?.el || target.el, h = target.hold;
+    picking = { ...target, view: loc(), files: [], place: { path: pathOf(target.el), quote: target.kind === 'pin' ? textOf(target.el) : '', box: target.box, screen: screenOf(held),
+      ...(h ? { hold: { path: pathOf(held), text: textOf(held), dx: h.dx, dy: h.dy, ...(h.spill ? { spill: h.spill } : {}) } } : {}) } };
+    hovEl = null;
     if (target.kind === 'area') {
       picking.context = contextOf(target.el, target.rect);
       picking.png = renderShot(target.rect);
     }
-    const quote = target.kind === 'pin' ? textOf(target.el) : '';
+    const quote = picking.place.quote;
+    /* область: карандаш уже в руке, рисовать можно сразу; у элемента рисование включают кнопкой */
+    inkTool = target.kind === 'area' ? UI.ink || 'pen' : '';
     composer.innerHTML = (quote ? `<blockquote class="qt">${esc(quote)}</blockquote>` : '') +
-      `<textarea class="fld" rows="3" placeholder="${target.kind === 'area' ? t('ph_area') : t('ph_pin')}" aria-label="${t('comment')}"></textarea>` +
-      `<div class="hint"><span><b>↵</b> ${t('hint_save')}</span><span><b>Esc</b> ${t('hint_cancel')}</span></div>`;
-    composer.hidden = false; placeComposer(); composer.querySelector('textarea').focus();
+      `<div class="cfiles"></div><textarea class="fld bare" rows="2" placeholder="${target.kind === 'area' ? t('ph_area') : t('ph_pin')}" aria-label="${t('comment')}"></textarea>` +
+      `<div class="cbar">${clipBtn('new')}<span class="inks" role="group" aria-label="${t('ink')}">` + INKS.map(k => `<button type="button" class="clip" data-act="ink" data-k="${k}" aria-label="${t('ink_' + k)}" data-tip="${t('ink_' + k)}">${I(k)}</button>`).join('') +
+      `<span class="palw"><button type="button" class="clip dot" data-act="palette" aria-haspopup="true" aria-expanded="false" aria-label="${t('ink_color')}" data-tip="${t('ink_color')}"><i></i></button><span class="pal" role="radiogroup" aria-label="${t('ink_color')}" hidden>` +
+      Object.entries(INK).map(([k, c]) => `<button type="button" class="clip" role="radio" data-act="ink-color" data-k="${k}" style="--c:${c}" aria-label="${t('ink_' + k)}" data-tip="${t('ink_' + k)}"><i></i></button>`).join('') + '</span></span>' +
+      `<button type="button" class="clip" data-act="ink-undo" aria-label="${t('ink_undo')}" data-tip="${t('ink_undo')}">${I('undo')}</button></span><span class="grow"></span>` +
+      `<button type="button" class="clip" data-act="cancel" aria-label="${t('cancel')}" data-tip="${t('cancel')}" data-key="Esc">${I('close')}</button><button type="button" class="csave" data-act="save-note" aria-label="${t('hint_save')}" data-tip="${t('hint_save')}" data-key="↵">${I('check')}</button></div>`;
+    composer.dataset.files = 'new'; composer.hidden = false;
+    if (target.kind === 'area') {
+      if (tipLeft('ink')) { toneT = 0; composer.insertAdjacentHTML('beforeend', tipHtml('ink')); }
+    }
+    const field = composer.querySelector('textarea');
+    if (kept) { field.value = kept.text; picking.files = kept.files; kept = null; if (picking.files.length) showFiles('new'); }
+    fit(field); inkSync(); palette(false); placeComposer(); field.focus();
   }
+  let kept = null;   /* область обвели заново: текст и файлы переезжают в новое окно */
+  /* окно стоит под местом и едет вместе с ним; у края экрана останавливается, чтобы текст не пропал из виду */
   function placeComposer() {
     if (!picking) return;
-    let r; try { r = pickRect() || picking.rect || rectOf([picking.el]); } catch { r = null; }
-    if (!r) return;
+    let r = null; try { if (picking.view === loc()) r = fullRect(picking); } catch { /* страница меняется */ }
+    r = picking.rect = r || picking.rect || rectOf([picking.el]); if (!r) return;
     const o = out(r), w = composer.offsetWidth, h = composer.offsetHeight;
-    let x = Math.max(8, Math.min(o.l, innerWidth - w - 8)), y = o.t + o.h + 10;
-    if (y + h > innerHeight - 8) y = Math.max(8, o.t - h - 10);
-    put(composer, { l: x, t: y });
+    const x = Math.max(8, Math.min(o.l, innerWidth - w - 8)), below = o.t + o.h + 10, above = o.t - h - 10;
+    const y = below + h <= innerHeight - 8 ? below : above >= 8 ? above : innerHeight - h - 8;
+    const top = Math.max(8, Math.min(y, innerHeight - h - 8));
+    put(composer, { l: x, t: top });
+    placeTip(x, top, h, y === below && innerHeight - top - h >= 76);
   }
-  function closeComposer() { composer.hidden = true; composer.innerHTML = ''; picking = null; }
+
+  /* ---------- рисунок поверх места: карандаш, стрелка, рамка ----------
+     Штрихи хранятся в точках страницы от левого верхнего угла места, поэтому едут вместе с ним; агенту уходят на снимке */
+  const INKS = ['pen', 'arrow', 'box'], NS = 'http://www.w3.org/2000/svg';
+  let inkTool = '', stroke = null, drewAt = 0;
+  const inkColor = () => (UI.inkColor in INK ? UI.inkColor : 'red');
+  function palette(open) {
+    const pal = composer.querySelector('.pal'), dot = composer.querySelector('.dot'); if (!pal) return;
+    pal.hidden = !open; dot.setAttribute('aria-expanded', String(open)); dot.style.setProperty('--c', INK[inkColor()]);
+    for (const b of pal.children) b.setAttribute('aria-checked', String(b.dataset.k === inkColor()));
+  }
+  const inkSvg = document.createElementNS(NS, 'svg'), inkG = document.createElementNS(NS, 'g');
+  inkSvg.setAttribute('class', 'ink'); inkSvg.setAttribute('aria-hidden', 'true'); inkSvg.append(inkG); deviceEl.append(inkSvg);
+  let inkKey = '';
+  function inkSync() {
+    if (!picking) return;
+    for (const b of composer.querySelectorAll('[data-act="ink"]')) b.setAttribute('aria-pressed', String(b.dataset.k === inkTool));
+    const undo = composer.querySelector('[data-act="ink-undo"]'), save = composer.querySelector('.csave');
+    if (undo) undo.disabled = !picking.ink?.length;
+    if (save) save.disabled = !composer.querySelector('textarea').value.trim() && !picking.files.length && !picking.ink?.length;
+    /* карандаш работает поверх страницы и у комментария к элементу */
+    capture.hidden = tool === 'look' && !inkTool;
+  }
+  /* рисунок виден, пока пишется комментарий, и потом вместе с коротким показом области */
+  function placeInk() {
+    let ink = null, r = null, key = '';
+    if (picking) { ink = stroke ? [...(picking.ink || []), stroke] : picking.ink; key = 'new'; if (ink?.length && picking.view === loc()) r = fullRect(picking); }
+    else if (spotlight?.key && performance.now() < spotlight.until) { const n = D.notes.find(x => (x.uid || x.id) === spotlight.key); ink = n?.ink; key = spotlight.key; if (ink?.length && (n.view || '/') === loc()) r = fullRect(n); }
+    if (!r) { if (inkKey) { inkKey = ''; inkG.replaceChildren(); } return; }
+    const last = ink.at(-1), now = key + ':' + ink.length + ':' + last.p.length + ':' + last.p.at(-1);
+    if (now !== inkKey) { inkKey = now; inkG.replaceChildren(...ink.map(x => { const p = document.createElementNS(NS, 'path'); p.setAttribute('d', inkPath(x)); p.setAttribute('stroke', INK[x.c] || INK.red); return p; })); }
+    inkG.setAttribute('transform', `translate(${r.l * scale} ${frame.offsetTop + r.t * scale}) scale(${scale})`);
+  }
+  function drawStart(e) {
+    const r = fullRect(picking); if (!r) return;
+    palette(false);
+    const p = toFrame(e); stroke = { k: inkTool, c: inkColor(), p: [[Math.round(p.x - r.l), Math.round(p.y - r.t)]] };
+    try { capture.setPointerCapture(e.pointerId); } catch { /* указатель уже отпущен */ }
+  }
+  function drawMove(e) {
+    const r = picking && fullRect(picking); if (!r) return;
+    const w = fwin();
+    const many = stroke.k === 'pen' ? e.getCoalescedEvents?.() || [] : [];
+    for (const ev of many.length ? many : [e]) {
+      const c = toFrame(ev), p = [Math.round(Math.max(2, Math.min(w.innerWidth - 2, c.x)) - r.l), Math.round(Math.max(2, Math.min(w.innerHeight - 2, c.y)) - r.t)], last = stroke.p.at(-1);
+      if (stroke.k !== 'pen') stroke.p = [stroke.p[0], p];
+      else if (Math.hypot(p[0] - last[0], p[1] - last[1]) >= 2) stroke.p.push(p);
+    }
+  }
+  function drawEnd() {
+    const s = stroke, [a, b] = [s.p[0], s.p.at(-1)]; stroke = null; drewAt = performance.now();
+    /* случайный щелчок — не штрих */
+    if (picking && s.p.length > 1 && (s.k === 'pen' || Math.hypot(b[0] - a[0], b[1] - a[1]) >= 6)) { (picking.ink ||= []).push(s); tipDone('ink'); }
+    inkSync();
+  }
+  function closeComposer() { composer.hidden = true; composer.innerHTML = ''; picking = null; stroke = null; inkTool = ''; capture.hidden = tool === 'look'; }
+  composer.addEventListener('click', act);
+  composer.addEventListener('input', e => { if (e.target.matches('textarea')) { fit(e.target); inkSync(); } });
   composer.addEventListener('keydown', e => {
     e.stopPropagation();
-    if (e.key === 'Escape') { e.preventDefault(); closeComposer(); }
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
-      e.preventDefault();
-      const text = composer.querySelector('textarea').value.trim(); if (!text) return;
-      if (!picking?.el.isConnected || picking.view !== loc() || picking.el.ownerDocument !== fdoc()) {
-        closeComposer(); return toast(t('stale_area'));
-      }
-      const pk = picking, note = addNote({ kind: pk.kind, path: pathOf(pk.el), quote: pk.kind === 'pin' ? textOf(pk.el) : '', comment: text, box: pk.box });
-      if (pk.png) { note.context = pk.context; attachShot(note, pk.png); }
-      seekUntil = 0; scrollAfterLoad = false;
-      cur = { kind: 'n', id: note.id }; changed();
-      if (pk.kind === 'area') setTool('look');
-      else { closeComposer(); draw(); }
-      showComment();
-      toast(t('note_saved', { n: note.n }));
+    if (e.key === 'Escape') { e.preventDefault(); escComposer(); }
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.target.matches('textarea')) { e.preventDefault(); saveNote(); }
+  });
+  /* Esc сначала закрывает палитру, потом окно */
+  function escComposer() {
+    const pal = composer.querySelector('.pal'); if (!pal) return;
+    if (pal.hidden) return closeComposer();
+    palette(false); composer.querySelector('textarea').focus();
+  }
+  function saveNote() {
+    const text = composer.querySelector('textarea').value.trim(), pk = picking, ink = pk.ink?.length ? pk.ink : null;
+    if (!text && !pk.files.length && !ink) return;
+    if (uploading.new) return toast(t('file_wait'));
+    let shot = pk.png;
+    if (ink) shot = inkShot(pk, ink);
+    const note = addNote({ kind: pk.kind, view: pk.view, ...pk.place, comment: text, ...(ink ? { ink } : {}) });
+    if (pk.files.length) (currentDraft().files ||= {})['n:' + note.uid] = pk.files;
+    if (shot) { note.context = pk.context || pk.inkContext; attachShot(note, shot); }
+    seekUntil = 0; scrollAfterLoad = false;
+    cur = { kind: 'n', id: note.id }; changed();
+    if (pk.kind === 'area') setTool('look');
+    else { closeComposer(); draw(); }
+    showComment();
+    toast(t('note_saved', { n: note.n }));
+  }
+  /* снимок с рисунком. Штрихи не выходят за снятое раньше — рисуем на том снимке; вышли или снимка нет — снимаем место заново, шире */
+  function inkShot(pk, ink) {
+    const all = ink.flatMap(s => s.p), pad = 10;
+    const b = { l: Math.min(...all.map(p => p[0])) - pad, t: Math.min(...all.map(p => p[1])) - pad, r: Math.max(...all.map(p => p[0])) + pad, b: Math.max(...all.map(p => p[1])) + pad };
+    const w = pk.rect.r - pk.rect.l, h = pk.rect.b - pk.rect.t, inside = b.l >= -20 && b.t >= -20 && b.r <= w + 20 && b.b <= h + 20;
+    let fresh = null;
+    if (!pk.png || !inside) {
+      let r = null; try { r = pk.view === loc() ? fullRect(pk) : null; } catch { /* другая страница */ }
+      if (r) { if (!pk.context) pk.inkContext = contextOf(pk.el, r); fresh = renderShot(r, { l: Math.min(r.l, r.l + b.l), t: Math.min(r.t, r.t + b.t), r: Math.max(r.r, r.l + b.r), b: Math.max(r.b, r.t + b.b) }); }
+      if (!pk.context && !pk.inkContext) pk.inkContext = contextOf(pk.el, pk.rect);
     }
+    return Promise.resolve(fresh).then(x => (x?.png ? x : pk.png)).then(x => (x?.png ? drawInk(x, ink) : null)).catch(() => null);
+  }
+
+  /* ---------- файлы к комментариям и ответам ----------
+     Лежат в папке ревью (files/), в черновике — список по ключу поля: n:<uid> комментарий к месту, q:<id> ответ на вопрос,
+     c:<cN> пункт сделанного, r:<id> ответ агенту, overall — «В целом», text — досылка */
+  const FILE_IMG = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg'], FILE_DOC = ['pdf', 'md', 'txt', 'csv'], FILE_MAX = 10e6, FILES_MAX = 10;
+  const uploading = {};
+  const extOf = name => (/\.([a-z0-9]+)$/i.exec(name) || [])[1]?.toLowerCase() || '';
+  const picker = Object.assign(document.createElement('input'), { type: 'file', multiple: true, hidden: true, accept: [...FILE_IMG, ...FILE_DOC].map(x => '.' + x).join() });
+  document.body.append(picker);
+  let pickFor = '';
+  picker.addEventListener('change', () => { addFiles(pickFor, picker.files); picker.value = ''; });
+  const filesOf = key => (key === 'new' ? picking?.files : (S && !live() && X.files?.[key]) || D.files?.[key]) || [];
+  const fileLabel = key => { const n = filesOf(key).length; return n ? tn('files_n', n) : ''; };
+  const clipBtn = key => `<button type="button" class="clip" data-act="attach" data-key2="${esc(key)}" aria-label="${t('attach')}" data-tip="${t('attach_tip')}">${I('clip')}</button>`;
+  /* у снимков экрана начало имени одинаковое, различает их конец: он остаётся видимым */
+  const nameHtml = name => { const cut = name.length > 16 ? name.length - 9 : name.length; return `<span class="nm"><span>${esc(name.slice(0, cut))}</span>${cut < name.length ? `<b>${esc(name.slice(cut))}</b>` : ''}</span>`; };
+  const fileUrl = f => API + 'file?file=' + encodeURIComponent(f.file);
+  function chips(key, list, edit) {
+    const busy = edit && uploading[key];
+    if (!list.length && !busy) return '';
+    return '<div class="files">' + list.map(f => {
+      const link = fileUrl(f), img = FILE_IMG.includes(extOf(f.name));
+      return `<span class="fc"><a href="${esc(link)}" target="_blank" rel="noopener" data-act="file"${img ? ` data-key2="${esc(key)}" data-id="${esc(f.file)}" data-name="${esc(f.name)}" data-edit="${edit ? 1 : ''}"` : ''} data-tip="${esc(f.name)}" aria-label="${t('file_open', { name: esc(f.name) })}">` +
+        (img ? `<img src="${esc(link)}" alt="">` : I('doc')) + nameHtml(f.name) + '</a>' +
+        (edit ? `<button type="button" data-act="unfile" data-key2="${esc(key)}" data-id="${esc(f.file)}" aria-label="${t('file_remove', { name: esc(f.name) })}">${I('close')}</button>` : '') + '</span>';
+    }).join('') + (busy ? `<span class="fc wait" role="status">${t('file_loading')}</span>` : '') + '</div>';
+  }
+  /* поле с кнопкой-скрепкой; файлы строкой над текстом */
+  const withFiles = (key, field, edit) => `<div class="fw${edit ? ' ed' : ''}"${edit ? ` data-files="${esc(key)}"` : ''}>${chips(key, filesOf(key), edit)}<div class="fw-f">${field}${edit ? clipBtn(key) : ''}</div></div>`;
+  function showFiles(key) {
+    if (key === 'new') { const box = composer.querySelector('.cfiles'); if (box) { box.innerHTML = chips('new', filesOf('new'), true); placeComposer(); inkSync(); } } else draw();
+  }
+  function setFiles(key, list) {
+    if (key === 'new') { if (picking) picking.files = list; return showFiles(key); }
+    const box = currentDraft().files ||= {};
+    if (list.length) box[key] = list; else delete box[key];
+    /* у пункта сделанного с одними файлами тоже есть запись: по ней агент узнаёт пункт */
+    if (key.startsWith('c:') && live()) {
+      const id = key.slice(2), i = +id.slice(1) - 1, c = S.brief.changes[i], notes = D.changeNotes ||= {};
+      if (list.length && c) notes[id] ||= { item: i + 1, title: c.title, view: c.view || '', comment: '' };
+      else if (!(notes[id]?.comment || '').trim()) delete notes[id];
+    }
+    changed(); draw();
+  }
+  async function addFiles(key, input) {
+    const files = [...input]; if (!files.length || !key || !canMark()) return;
+    const tag = syncTag(), pk = picking, same = () => (key === 'new' ? picking === pk : S.session === tag.session && S.round === tag.round && S.status === tag.phase);
+    for (const f of files) {
+      /* картинка из буфера приходит без понятного имени */
+      const pasted = !f.name || /^image\.png$/i.test(f.name), name = pasted ? t('file_pasted') + '.' + (extOf(f.name) || (f.type.split('/')[1] || 'png').replace('jpeg', 'jpg')) : f.name;
+      if (![...FILE_IMG, ...FILE_DOC].includes(extOf(name))) { toast(t('file_type', { name }), 5000); continue; }
+      if (f.size > FILE_MAX) { toast(t('file_big', { name }), 5000); continue; }
+      if (filesOf(key).length + (uploading[key] || 0) >= FILES_MAX) { toast(t('file_many', { n: FILES_MAX }), 5000); break; }
+      const token = {}; capturing.add(token); uploading[key] = (uploading[key] || 0) + 1; showFiles(key);
+      let done = null;
+      try {
+        const res = await fetch(API + 'file?name=' + encodeURIComponent(name), { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: f });
+        const data = await res.json(); if (!res.ok) throw Error(data.error || '');
+        done = data;
+      } catch (error) { toast(t('file_fail', { name, error: error.message }), 5000); }
+      capturing.delete(token); if (!--uploading[key]) delete uploading[key];
+      if (!same()) { if (done) toast(t('file_late', { name }), 5000); return; }
+      if (done) tipDone('file');
+      if (done) setFiles(key, [...filesOf(key), done]); else showFiles(key);
+    }
+  }
+  /* ---------- картинка в окне: посмотреть и порисовать ----------
+     Пометки хранятся отдельно от картинки (marks), исходник остаётся (base): открыли снова — старые пометки можно убрать.
+     Агент получает картинку уже с пометками. Enter и нажатие мимо сохраняют, Esc и крестик закрывают без новых пометок */
+  const viewer = document.createElement('div'); viewer.className = 'vw'; viewer.hidden = true; document.body.append(viewer);
+  let view = null;
+  function openViewer(o) {
+    closeMenu(); view = { ...o, marks: structuredClone(o.marks || []), tool: o.save ? UI.ink || 'pen' : '', stroke: null, dirty: false, back: document.activeElement };
+    viewer.innerHTML = `<div class="vw-win" tabindex="-1" role="dialog" aria-modal="true" aria-label="${esc(o.name)}"><header><b>${esc(o.name)}</b><button type="button" class="clip" data-v="close" aria-label="${t('wn_close')}" data-tip="${t('wn_close')}" data-key="Esc">${I('close')}</button></header>` +
+      `<div class="vw-pic${o.save ? ' ed' : ''}"><img src="${esc(o.src)}" alt=""><svg aria-hidden="true"></svg></div>` +
+      (o.save ? `<footer>${INKS.map(k => `<button type="button" class="clip" data-v="tool" data-k="${k}" aria-label="${t('ink_' + k)}" data-tip="${t('ink_' + k)}">${I(k)}</button>`).join('')}<span class="vw-sep"></span><span class="vw-dots" role="radiogroup" aria-label="${t('ink_color')}">` +
+        Object.entries(INK).map(([k, c]) => `<button type="button" class="clip" role="radio" data-v="color" data-k="${k}" style="--c:${c}" aria-label="${t('ink_' + k)}" data-tip="${t('ink_' + k)}"><i></i></button>`).join('') +
+        `</span><span class="vw-sep"></span><button type="button" class="clip" data-v="undo" aria-label="${t('ink_undo')}" data-tip="${t('ink_undo')}" data-key="⌘Z">${I('undo')}</button><span class="grow"></span><button type="button" class="csave" data-v="save" aria-label="${t('view_save')}" data-tip="${t('view_save')}" data-key="↵">${I('check')}</button></footer>` : '') + '</div>';
+    viewer.hidden = false;
+    const img = viewer.querySelector('img'), ready = () => { if (view && img.naturalWidth) { fitViewer(); drawView(); } };
+    if (img.complete) ready(); else img.onload = ready;
+    viewer.querySelector('.vw-win').focus({ preventScroll: true }); syncView();
+  }
+  /* мелкий снимок увеличиваем, чтобы было где рисовать, но не больше чем вдвое */
+  function fitViewer() {
+    const img = viewer.querySelector('img'), pic = viewer.querySelector('.vw-pic'); if (!img?.naturalWidth) return;
+    const k = Math.min(2, (innerWidth - 72) / img.naturalWidth, (innerHeight - 170) / img.naturalHeight);
+    view.k = k; pic.style.width = Math.round(img.naturalWidth * k) + 'px'; pic.style.height = Math.round(img.naturalHeight * k) + 'px';
+    viewer.querySelector('.vw-pic svg').setAttribute('viewBox', `0 0 ${img.naturalWidth} ${img.naturalHeight}`);
+  }
+  addEventListener('resize', () => { if (view) fitViewer(); });
+  function drawView() {
+    const list = view.stroke ? [...view.marks, view.stroke] : view.marks;
+    viewer.querySelector('.vw-pic svg').replaceChildren(...list.map(x => { const p = document.createElementNS(NS, 'path'); p.setAttribute('d', inkPath(x)); p.setAttribute('stroke', INK[x.c] || INK.red); p.setAttribute('stroke-width', x.w); return p; }));
+  }
+  function syncView() {
+    for (const b of viewer.querySelectorAll('[data-v="tool"]')) b.setAttribute('aria-pressed', String(b.dataset.k === view.tool));
+    for (const b of viewer.querySelectorAll('[data-v="color"]')) b.setAttribute('aria-checked', String(b.dataset.k === inkColor()));
+    const undo = viewer.querySelector('[data-v="undo"]'), save = viewer.querySelector('[data-v="save"]');
+    if (undo) undo.disabled = !view.marks.length; if (save) save.disabled = !view.dirty;
+  }
+  function undoView() { if (view.save && view.marks.length) { view.marks.pop(); view.dirty = true; drawView(); syncView(); } }
+  function closeViewer() { const back = view?.back; view = null; viewer.hidden = true; viewer.innerHTML = ''; if (back?.isConnected) back.focus({ preventScroll: true }); }
+  async function saveViewer() {
+    const v = view; if (!v?.save) return closeViewer();
+    if (!v.dirty) return closeViewer();
+    const img = viewer.querySelector('img'), token = {}; capturing.add(token);
+    try { const blob = await drawMarks(img, v.marks, v.type); if (view === v) closeViewer(); await v.save(blob, v.marks); }
+    catch (error) { toast(t('file_fail', { name: v.name, error: error.message }), 5000); }
+    finally { capturing.delete(token); }
+  }
+  viewer.addEventListener('click', e => {
+    const b = e.target.closest('[data-v]'); if (!b) { if (e.target === viewer) saveViewer(); return; }
+    const k = b.dataset.v;
+    if (k === 'close') return closeViewer();
+    if (k === 'save') return saveViewer();
+    if (k === 'undo') return undoView();
+    if (k === 'tool') { view.tool = UI.ink = b.dataset.k; keepUI(); }
+    if (k === 'color') { UI.inkColor = b.dataset.k; keepUI(); }
+    syncView();
+  });
+  const viewAt = e => { const r = viewer.querySelector('.vw-pic').getBoundingClientRect(); return [Math.round(Math.max(0, Math.min(r.width, e.clientX - r.left)) / view.k), Math.round(Math.max(0, Math.min(r.height, e.clientY - r.top)) / view.k)]; };
+  viewer.addEventListener('pointerdown', e => {
+    const pic = e.target.closest('.vw-pic.ed'); if (!pic || e.button !== 0 || !view.k) return;
+    e.preventDefault(); view.stroke = { k: view.tool, c: inkColor(), w: +(3 / view.k).toFixed(2), p: [viewAt(e)] };
+    try { pic.setPointerCapture(e.pointerId); } catch { /* указатель уже отпущен */ }
+  });
+  viewer.addEventListener('pointermove', e => {
+    const s = view?.stroke; if (!s) return;
+    const p = viewAt(e), last = s.p.at(-1);
+    if (s.k !== 'pen') s.p = [s.p[0], p]; else if (Math.hypot(p[0] - last[0], p[1] - last[1]) * view.k >= 2) s.p.push(p);
+    drawView();
+  });
+  for (const type of ['pointerup', 'pointercancel']) viewer.addEventListener(type, e => {
+    const s = view?.stroke; if (!s) return; view.stroke = null;
+    const a = s.p[0], b = s.p.at(-1);
+    if (e.type === 'pointerup' && s.p.length > 1 && (s.k === 'pen' || Math.hypot(b[0] - a[0], b[1] - a[1]) * view.k >= 6)) { view.marks.push(s); view.dirty = true; }
+    drawView(); syncView();
+  });
+  function viewFile(d) {
+    const key = d.key2, find = () => filesOf(key).find(f => f.file === d.id), f = find(), ext = extOf(d.name), tag = syncTag(), pk = picking;
+    openViewer({ name: d.name, src: fileUrl({ file: f?.base || d.id }), marks: f?.marks, type: /^jpe?g$/.test(ext) ? 'image/jpeg' : 'image/png',
+      save: d.edit && f ? async (blob, marks) => {
+        const name = blob.type === 'image/jpeg' || ext === 'png' ? d.name : d.name.replace(/\.[^.]+$/, '.png');
+        let next = { file: f.base || f.file, name: marks.length ? name : f.baseName || f.name, size: f.size };
+        if (marks.length) {
+          const res = await fetch(API + 'file?name=' + encodeURIComponent(name), { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: blob });
+          const data = await res.json(); if (!res.ok) throw Error(data.error || '');
+          next = { ...data, base: f.base || f.file, baseName: f.baseName || f.name, marks };
+        }
+        if (!find() || (key === 'new' ? picking !== pk : S.session !== tag.session || S.round !== tag.round || S.status !== tag.phase)) return toast(t('file_late', { name: d.name }), 5000);
+        setFiles(key, filesOf(key).map(x => (x.file === f.file ? next : x)));
+      } : null });
+  }
+  function viewShot(id) {
+    const n = D.notes.find(x => x.id === id); if (!n?.shot) return;
+    const uid = n.uid, base = n.shotBase || n.shot;
+    openViewer({ name: t('note_n', { n: n.n }), src: shotUrl({ shot: base }), marks: n.marks, type: 'image/png', save: mine(n) ? async (blob, marks) => {
+      let file = base;
+      if (marks.length) {
+        const png = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = no; r.readAsDataURL(blob); });
+        const res = await fetch(API + 'shot', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ png }) }), data = await res.json();
+        if (!res.ok) throw Error(data.error || ''); file = data.file;
+      }
+      const now = D.notes.find(x => x.uid === uid); if (!now || !mine(now)) return toast(t('file_late', { name: t('note_n', { n: n.n }) }), 5000);
+      now.shot = file; if (marks.length) { now.shotBase = base; now.marks = marks; } else { delete now.shotBase; delete now.marks; }
+      changed(); draw();
+    } : null });
+  }
+  /* куда упадёт файл: вся карточка целиком, окно комментария, иначе общее поле внизу; пока окно открыто, годится и сам макет */
+  function dropBoxOf(el) {
+    if (!el?.closest || !canMark()) return null;
+    if (picking && !panel.contains(el)) return composer;
+    const box = el.closest('.it, [data-files]'); if (box && (box.dataset.files || box.querySelector('[data-files]'))) return box;
+    return panel.contains(el) ? panel.querySelector('.cmp[data-files]') : null;
+  }
+  const dropKey = el => { const box = dropBoxOf(el); return box ? box.dataset.files || box.querySelector('[data-files]').dataset.files : ''; };
+  const hasFiles = e => [...(e.dataTransfer?.types || [])].includes('Files');
+  let dropBox = null;
+  function markDrop(next) { if (dropBox !== next) { dropBox?.classList.remove('drop'); next?.classList.add('drop'); if (next) next.dataset.drop = t('file_drop'); dropBox = next; } }
+  document.addEventListener('dragover', e => { if (!hasFiles(e)) return; e.preventDefault(); const box = dropBoxOf(e.target); e.dataTransfer.dropEffect = box ? 'copy' : 'none'; markDrop(box); });
+  document.addEventListener('dragleave', e => { if (!e.relatedTarget) markDrop(null); });
+  document.addEventListener('drop', e => { if (!hasFiles(e)) return; e.preventDefault(); const key = dropKey(e.target); markDrop(null); if (key) addFiles(key, e.dataTransfer.files); });
+  document.addEventListener('paste', e => {
+    const files = e.clipboardData?.files; if (!files?.length || e.clipboardData.getData('text/plain').trim()) return;
+    const key = dropKey(e.target); if (!key) return;
+    e.preventDefault(); addFiles(key, files);
   });
   /* номер новой заметки выше всех, что на виду: своих, прошлого круга и тех, на которые агент отвечает в этом */
   const nextN = () => Math.max(0, ...D.notes.map(x => x.n), ...((S.previous && S.previous.notes) || []).map(x => x.n), ...S.brief.replies.flatMap(replyIds).map(id => +(/^n(\d+)$/.exec(id) || [])[1] || 0)) + 1;
@@ -808,13 +1245,13 @@ import { mergeDraft, reconcile, replyIds, hasFeedback, outcomeIssue } from './re
     const n = nextN();
     const note = Object.assign({ uid:crypto.randomUUID(), id: 'n' + n, n, view: loc(), device: deviceText(), at: new Date().toISOString() }, fields);
     if (!live()) note.add = true;
-    D.notes.push(note); dirty = true; return note;
+    D.notes.push(note); dirty = true; tipDone(note.kind === 'text' ? 'text' : 'note'); return note;
   }
   const capturing = new Set();
-  function renderShot(rect) {
+  function renderShot(rect, cover) {
     const meta = {};
     return Promise.race([
-      snapshot(fdoc(), rect, meta).then(png => ({png, method:meta.method})),
+      snapshot(fdoc(), rect, meta, cover).then(png => ({ ...meta, png })),
       new Promise(resolve => setTimeout(resolve, 6000, null))
     ]).catch(() => null);
   }
@@ -829,7 +1266,7 @@ import { mergeDraft, reconcile, replyIds, hasFeedback, outcomeIssue } from './re
       if (!res.ok) throw Error();
       const {file} = await res.json();
       const n = D.notes.find(x => x.uid === uid);
-      if (n && mine(n)) { n.shot = file; n.shotMethod = method; changed(); }
+      if (n && mine(n)) { n.shot = file; n.shotMethod = method; delete n.shotBase; delete n.marks; changed(); }
     } catch {
       if (D.notes.some(n => n.uid === uid)) toast(t('shot_failed'),5000);
     } finally {
@@ -849,31 +1286,71 @@ import { mergeDraft, reconcile, replyIds, hasFeedback, outcomeIssue } from './re
     const img = card.querySelector('.shot img');
     if (img && !img.complete) img.addEventListener('load', revealCard, {once:true});
   }
+  const shotUrl = n => API + 'shot?file=' + encodeURIComponent(n.shot);
   function shotHtml(n) {
     if (!n.context) return '';
     if (capturing.has(n.uid)) return '<p class="rp-n">' + t('capture_wait') + '</p>';
     if (!n.shot) return '<div class="shot"><p>' + t('shot_failed') + '</p>' + (mine(n) ?
       '<button data-act="retry-shot" data-id="' + esc(n.id) + '">' + t('retry_shot') + '</button>' : '') + '</div>';
-    const link = API + 'shot?file=' + encodeURIComponent(n.shot);
+    const link = shotUrl(n);
     const hint = n.shotMethod === 'browser' ? '' : '<p>' + t('shot_approx') + '</p>';
     return '<div class="shot">' + hint + '<a target="_blank" rel="noopener" href="' +
-      link + '" data-act="shot" aria-label="' + t('shot_open') + '"><img src="' + link + '" alt="' + t('shot_alt') + '"></a></div>';
+      link + '" data-act="shot" data-id="' + esc(n.id) + '" aria-label="' + t('shot_open') + '"><img src="' + link + '" alt="' + t('shot_alt') + '"></a></div>';
   }
-  const flat = text => String(text || '').replace(/\s+/g, ' ').trim();
-  function startEdit(el) {
-    const path = pathOf(el), was = D.notes.find(n => mine(n) && n.kind === 'text' && n.path === path && (n.view || '/') === loc());
-    editing = { el, html: el.innerHTML, before: was ? was.before : flat(el.innerText), was };
+  function setCaret(el, at) {
+    const doc = fdoc(), sel = fwin().getSelection(); let range = null;
+    if (at) {
+      const pos = doc.caretPositionFromPoint?.(at.x, at.y);
+      if (pos) { range = doc.createRange(); range.setStart(pos.offsetNode, pos.offset); } else range = doc.caretRangeFromPoint?.(at.x, at.y) || null;
+    }
+    if (!range || !el.contains(range.startContainer)) { range = doc.createRange(); range.selectNodeContents(el); range.collapse(false); } else range.collapse(true);
+    sel.removeAllRanges(); sel.addRange(range);
+  }
+  /* Надпись внутри поля правится в своём поле поверх страницы: в самом поле набранное ушло бы в приложение */
+  const fieldEd = document.createElement('input'); fieldEd.className = 'fed'; fieldEd.type = 'text'; fieldEd.hidden = true; deviceEl.append(fieldEd);
+  function placeFieldEd() {
+    const el = editing?.el; if (!editing?.attr || !el.isConnected) return;
+    /* внутри контура поля: сам контур остаётся от страницы */
+    const r = el.getBoundingClientRect(), cs = fwin().getComputedStyle(el), k = r.width / (el.offsetWidth || r.width) || 1, b = side => (parseFloat(cs[`border${side}Width`]) || 0) * k;
+    Object.assign(fieldEd.style, { left: (r.left + b('Left')) * scale + 'px', top: frame.offsetTop + (r.top + b('Top')) * scale + 'px', width: (r.width - b('Left') - b('Right')) / k + 'px', height: (r.height - b('Top') - b('Bottom')) / k + 'px', transform: `scale(${scale * k})` });
+  }
+  function editField(el, attr) {
+    const was = D.notes.find(n => mine(n) && n.kind === 'text' && n.attr === attr && n.path === pathOf(el) && (n.view || '/') === loc() && sameScreen(n, el)), cs = fwin().getComputedStyle(el), now = textIn(el, attr);
+    editing = { el, attr, was }; picking = { el }; capture.hidden = true; hovEl = null;
+    const path = pathOf(el), screen = screenOf(el), before = was ? was.before : now;
+    for (const p of ['font', 'letterSpacing', 'textAlign', 'padding', 'borderRadius', 'color', 'textTransform']) fieldEd.style[p] = cs[p];
+    if (el.tagName === 'TEXTAREA') fieldEd.style.paddingBottom = Math.max(0, el.offsetHeight - parseFloat(cs.paddingTop) - parseFloat(cs.fontSize) * 1.5) + 'px';
+    const r = el.getBoundingClientRect(); fieldEd.style.background = `rgb(${layerTone(fdoc(), r.left + r.width - 4, r.top + r.height / 2).join(' ')})`;
+    fieldEd.value = now; fieldEd.setAttribute('aria-label', t('tool_text')); fieldEd.hidden = false; placeFieldEd(); fieldEd.focus({ preventScroll: true }); fieldEd.setSelectionRange(now.length, now.length);
+    const end = keep => {
+      if (!editing) return; editing = null; picking = null; fieldEd.hidden = true; fieldEd.onblur = fieldEd.onkeydown = null; capture.hidden = tool === 'look';
+      const after = flat(fieldEd.value); if (!keep || !after || after === now) return;
+      if (after === before) { if (was) removeNote(was.id); return; }
+      el.setAttribute(attr, after);
+      const note = was || addNote({ kind: 'text', attr, path, quote: '', before, after, comment: '', screen }); note.after = after;
+      cur = { kind: 'n', id: note.id }; changed(); draw();
+    };
+    fieldEd.onblur = () => end(true);
+    fieldEd.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); end(true); } if (e.key === 'Escape') { e.preventDefault(); end(false); } };
+  }
+  function startEdit(el, at) {
+    if (attrOf(el)) return editField(el, attrOf(el));
+    const path = pathOf(el), was = D.notes.find(n => mine(n) && n.kind === 'text' && n.path === path && (n.view || '/') === loc() && sameScreen(n, el));
+    editing = { el, html: el.innerHTML, before: was ? was.before : flat(el.innerText), was, screen: screenOf(el) };
     capture.hidden = true; hovEl = null; picking = { el };
     el.setAttribute('contenteditable', 'plaintext-only'); if (el.contentEditable !== 'plaintext-only') el.setAttribute('contenteditable', 'true');
-    el.focus(); fwin().getSelection().selectAllChildren(el);
+    /* курсор там, куда нажали; рамку фокуса самой страницы на время правки убираем: место уже обведено нами */
+    const look = el.getAttribute('style'); el.style.setProperty('outline', 'none', 'important'); el.style.setProperty('box-shadow', fwin().getComputedStyle(el).boxShadow, 'important'); el.style.caretColor = '#f59e0b';
+    el.focus({ preventScroll: true }); setCaret(el, at);
     const end = keep => {
       if (!editing) return;
       el.removeEventListener('blur', onBlur); el.removeEventListener('keydown', onEditKey, true); el.removeAttribute('contenteditable');
+      if (look === null) el.removeAttribute('style'); else el.setAttribute('style', look);
       const after = flat(el.innerText), ed = editing; editing = null; picking = null; capture.hidden = tool === 'look';
       if (!keep || !after) { el.innerHTML = ed.html; return; }
       if (after === ed.before) { if (ed.was) removeNote(ed.was.id); return; }
       let note = ed.was;
-      if (note) note.after = after; else note = addNote({ kind: 'text', path, quote: '', before: ed.before, after, comment: '' });
+      if (note) note.after = after; else note = addNote({ kind: 'text', path, quote: '', before: ed.before, after, comment: '', screen: ed.screen });
       cur = { kind: 'n', id: note.id }; changed(); draw();
     };
     const onBlur = () => end(true);
@@ -883,11 +1360,12 @@ import { mergeDraft, reconcile, replyIds, hasFeedback, outcomeIssue } from './re
   /* после перезагрузки макета правки текста человека снова видны на своих местах */
   function reapplyText() {
     if (!S) return;
-    try { for (const n of D.notes) if (n.kind === 'text' && (n.view || '/') === loc()) { const el = find(n.path); if (el && !el.children.length && flat(el.innerText) === flat(n.before)) el.textContent = n.after; } } catch { /* другая страница */ }
+    try { for (const n of D.notes) if (n.kind === 'text' && (n.view || '/') === loc()) { const el = find(n.path); if (el && textIn(el, n.attr) === flat(n.before)) setText(el, n.attr, n.after); } } catch { /* другая страница */ }
   }
   function removeNote(id) {
     const n = D.notes.find(x => x.id === id); if (!n || !mine(n)) return;
-    if (n.kind === 'text' && (n.view || '/') === loc()) { const el = find(n.path); if (el && !el.children.length) el.textContent = n.before; else fwin().location.reload(); }
+    if (n.kind === 'text' && (n.view || '/') === loc()) { const el = find(n.path); if (!el || !setText(el, n.attr, n.before)) fwin().location.reload(); }
+    delete currentDraft().files?.['n:' + n.uid];
     D.notes = D.notes.filter(x => x.id !== id); if (cur && cur.id === id) cur = null;
     dirty = true; changed(); draw();
   }
@@ -960,6 +1438,7 @@ import { mergeDraft, reconcile, replyIds, hasFeedback, outcomeIssue } from './re
   }
   function answer(q, i) {
     if (!live() && !canAdd(q)) return;
+    tipDone('pick');
     const box = live() ? D.answers : X.answers, a = box[q.id] || (box[q.id] = { choice: null, label: null, comment: '' });
     a.choice = a.choice === i ? null : i; a.label = a.choice == null ? null : q.options[a.choice].title;
     if (live()) changed(); else keepX();
@@ -978,13 +1457,13 @@ import { mergeDraft, reconcile, replyIds, hasFeedback, outcomeIssue } from './re
   /* номер строки списка; двузначный помечен: знак шире, и колонка номера в списке расширяется под него (см. .mk.w2 в стилях) */
   const mk = (cls, n) => `<span class="mk ${cls}${+n > 9 ? ' w2' : ''}">${n}</span>`;
   function qHtml(q, i) {
-    const on = cur && cur.kind === 'q' && cur.id === q.id, open = on || expand(), a = ansOf(q), edit = live() || canAdd(q), done = a.choice != null, own = !done && !!(a.comment || '').trim(), rec = recOf(q), here = loc();
+    const on = cur && cur.kind === 'q' && cur.id === q.id, open = on || expand(), a = ansOf(q), edit = live() || canAdd(q), done = a.choice != null, own = !done && answered(q), rec = recOf(q), here = loc();
     let h = `<article class="it${on ? ' cur' : answered(q) ? ' ok' : edit ? ' todo' : ''}${open && !on ? ' open' : ''}" data-act="go" data-kind="q" data-id="${esc(q.id)}">${mk('q', i + 1)}<div><h3 class="it-t">${esc(q.title)}</h3>` +
-      (!open && done ? `<p class="it-s">${esc(q.options[a.choice].title)}</p>` : !open && own ? `<p class="it-s">${esc(a.comment.trim())}</p>` : '') + `</div><span class="st${done ? ' ok' : own ? ' own' : ''}">${done || own ? I('check') : ''}</span>`;
+      (!open && done ? `<p class="it-s">${esc(q.options[a.choice].title)}</p>` : !open && own ? `<p class="it-s">${esc((a.comment || '').trim() || fileLabel('q:' + q.id))}</p>` : '') + `</div><span class="st${done ? ' ok' : own ? ' own' : ''}">${done || own ? I('check') : ''}</span>`;
     if (open) {
       /* слова человека, по которым задан вопрос: один комментарий — в две строки, несколько — по строке на каждый */
       const src = reOf(q).map(id => [id, oldNote(id)]).filter(x => x[1]);
-      h += '<div class="body">' + src.map(([id, old]) => `<div class="qref">${mineHtml(old, 'q:' + q.id + ':' + id, src.length > 1 ? 1 : 2)}</div>`).join('') + (q.text ? `<p class="qq">${esc(q.text)}</p>` : '') + (on ? LOST_HTML() : '') + '<div class="ops">' + q.options.map((o, k) => {
+      h += '<div class="body">' + src.map(([id, old]) => `<div class="qref">${mineHtml(old, 'q:' + q.id + ':' + id, src.length > 1 ? 1 : 2)}${oldFiles(id, old)}</div>`).join('') + (q.text ? `<p class="qq">${esc(q.text)}</p>` : '') + (on ? LOST_HTML() : '') + '<div class="ops">' + q.options.map((o, k) => {
         const picked = a.choice === k, seen = o.view && norm(o.view) === here;
         /* вариант во всю ширину карточки; кружок выбора слева, в нём цифра клавиши, после выбора — галочка; текст выстроен справа от него */
         return `<div class="op" role="button" tabindex="0" data-act="opt" data-q="${esc(q.id)}" data-i="${k}" aria-pressed="${picked}"><span class="rd" aria-hidden="true">${picked ? I('check') : k < 9 ? k + 1 : ''}</span><div class="op-c"><div class="op-h"><span class="op-t">${esc(o.title)}` +
@@ -993,7 +1472,7 @@ import { mergeDraft, reconcile, replyIds, hasFeedback, outcomeIssue } from './re
           '</span></div>' + (o.note ? `<span class="op-d">${esc(o.note)}</span>` : '') +
           (pros() ? (o.pro || []).map(x => `<span class="op-pc"><b>+</b>${esc(x)}</span>`).join('') + (o.con || []).map(x => `<span class="op-pc con"><b>−</b>${esc(x)}</span>`).join('') : '') + '</div></div>';
       }).join('') + '</div>' +
-        (edit || a.comment ? `<textarea class="fld" rows="1" data-in="qc" data-id="${esc(q.id)}" placeholder="${t('ph_own')}" aria-label="${t('q_comment', { n: i + 1 })}"${edit ? '' : ' readonly'}>${esc(a.comment || '')}</textarea>` : '') + '</div>';
+        (edit || a.comment || filesOf('q:' + q.id).length ? withFiles('q:' + q.id, `<textarea class="fld" rows="1" data-in="qc" data-id="${esc(q.id)}" placeholder="${t('ph_own')}" aria-label="${t('q_comment', { n: i + 1 })}"${edit ? '' : ' readonly'}>${esc(a.comment || '')}</textarea>`, edit) : '') + '</div>';
     }
     return h + '</article>';
   }
@@ -1004,11 +1483,11 @@ import { mergeDraft, reconcile, replyIds, hasFeedback, outcomeIssue } from './re
     const diff = n.kind === 'text' ? `<del>${esc(n.before)}</del> <ins>${esc(n.after)}</ins>` : '';
     const place = n.kind === 'area' ? t('area_size', { w: n.box.w, h: n.box.h }) : n.kind === 'pin' ? n.quote || '' : '';
     const head = `<article class="it nt${on ? ' cur' : ''}" data-act="go" data-kind="n" data-id="${esc(n.id)}">`, num = mk('n', n.n);
-    if (!on) return head + num + (diff ? `<p class="nt-a"><span class="diff">${diff}</span></p>` : `<p class="nt-a${n.comment ? '' : ' dim'}">${esc(n.comment || place || t('element'))}</p>`) + '</article>';
-    return head + '<div class="rp-h">' + num + `<b>${t('note_' + n.kind)}</b><span class="grow"></span>` +
+    if (!on) return head + num + (diff ? `<p class="nt-a"><span class="diff">${diff}</span></p>` : `<p class="nt-a${n.comment ? '' : ' dim'}">${esc(n.comment || fileLabel('n:' + n.uid) || (n.ink ? t('ink_only') : '') || place || t('element'))}</p>`) + '</article>';
+    return head + '<div class="rp-h">' + num + `<b>${t(n.attr ? 'note_attr' : 'note_' + n.kind)}</b><span class="grow"></span>` +
       (mine(n) ? `<button type="button" class="ib sm" data-act="del" data-id="${esc(n.id)}" aria-label="${t('note_delete', { n: n.n })}" data-tip="${t('delete')}">${I('trash')}</button>` : '') + '</div><div class="rp-b">' +
-      (place ? `<p class="nt-w">${I(icon)}<span>${esc(place)}</span></p>` : '') + (diff ? `<p class="diff">${diff}</p>` : '') +
-      shotHtml(n) + (mine(n) || n.comment ? `<textarea class="fld bare" rows="1" data-in="nc" data-id="${esc(n.id)}" placeholder="${n.kind === 'text' ? t('ph_text_note') : t('comment')}" aria-label="${t('note_n', { n: n.n })}"${mine(n) ? '' : ' readonly'}>${esc(n.comment || '')}</textarea>` : '') +
+      (place ? `<p class="nt-w">${I(icon)}<span>${esc(place)}</span></p>` : '') + AWAY_HTML() + (diff ? `<p class="diff">${diff}</p>` : '') +
+      shotHtml(n) + (mine(n) || n.comment || filesOf('n:' + n.uid).length ? withFiles('n:' + n.uid, `<textarea class="fld${mine(n) ? '' : ' bare'}" rows="1" data-in="nc" data-id="${esc(n.id)}" placeholder="${n.kind === 'text' ? t('ph_text_note') : t('comment')}" aria-label="${t('note_n', { n: n.n })}"${mine(n) ? '' : ' readonly'}>${esc(n.comment || '')}</textarea>`, mine(n)) : '') +
       '</div></article>';
   }
   /* знаки агентов: из открытого набора Simple Icons (CC0); сами знаки принадлежат своим компаниям, здесь они только подписывают, чей это ответ */
@@ -1041,8 +1520,11 @@ import { mergeDraft, reconcile, replyIds, hasFeedback, outcomeIssue } from './re
     const text = old.comment || old.quote || fallback || '', long = text.length > lines * 44 || /\n/.test(text), full = fullAt === key;
     return `<p class="cl${full ? ' full' : ''}" style="--cl:${lines}">${esc(text)}</p>` + (long ? `<button type="button" class="more" data-act="more" data-id="${esc(key)}">${t(full ? 'show_less' : 'show_full')}</button>` : '');
   }
+  /* файлы, приложенные к комментарию прошлого круга */
+  const oldFiles = (id, note) => { const f = S.previous?.files || {}; return chips('', (note.uid && f['n:' + note.uid]) || f['c:' + id] || f['r:' + id] || [], false); };
   /* кнопка под карточкой ленты: принимает пункт и открывает следующий, с последнего ведёт к вопросам; с замечанием в поле она просто «Дальше» */
-  const LOST_HTML = () => `<p class="lost" hidden>${I('area')}<span>${t('place_lost')}</span></p>`;
+  const AWAY_HTML = () => `<p class="lost away" hidden>${I('area')}<span></span></p>`;
+  const LOST_HTML = () => `<p class="lost" hidden>${I('area')}<span>${t('place_lost')}</span></p>` + AWAY_HTML();
   function walkBtn(said, last) {
     const end = last ? (Q().length ? 'q' : 'end') : '';
     return [said ? 'nx plain' : 'nx', t((said ? 'walk_next' : 'walk_ok') + (end ? '_' + end : ''))];
@@ -1055,7 +1537,7 @@ import { mergeDraft, reconcile, replyIds, hasFeedback, outcomeIssue } from './re
      Раскрытый по комментарию — «Вы» и агент; у того, что агент сделал сам, диалога нет: его знак, название и пояснение */
   function walkHtml([kind, i], at, all) {
     const r = kind === 'r' ? S.brief.replies[i] : null, c = r ? null : S.brief.changes[i], on = cur && cur.kind === kind && cur.id === i;
-    const raw = r ? D.reopened[r.to] || '' : itemNote(i), said = raw.trim(), state = said ? 'back' : walkOk(kind, i) ? 'ok' : live() ? 'todo' : 'idle';
+    const raw = r ? D.reopened[r.to] || '' : itemNote(i), said = walkNote(kind, i), state = said ? 'back' : walkOk(kind, i) ? 'ok' : live() ? 'todo' : 'idle';
     const old = r ? oldNote(r.to) || {} : null, lab = r && REPLY[r.state] ? esc(t(REPLY[r.state])) : '', st = r && REPLY[r.state] ? ' st-' + r.state : '';
     const num = !r ? '' : old.item ? mk('q old', old.item) : old.n ? mk(on ? 'n' : 'n soft', old.n) : '';
     const head = `<article class="it rp ${on ? 'cur' : state}${st}" data-act="go" data-kind="${kind}" data-id="${i}">`;
@@ -1066,7 +1548,7 @@ import { mergeDraft, reconcile, replyIds, hasFeedback, outcomeIssue } from './re
       const note = oldNote(id) || {};
       const badge = note.item ? mk('q old',note.item) : note.n ? mk('n',note.n) : '';
       return '<div class="rp-h">' + badge + '<b>' + t('you') + '</b></div><div class="rp-me">' +
-        mineHtml(note,'r:' + id, r.also?.length ? 2 : 3, r.title || id) + '</div>';
+        mineHtml(note,'r:' + id, r.also?.length ? 2 : 3, r.title || (oldFiles(id, note) ? '' : id)) + oldFiles(id, note) + '</div>';
     });
     const extra = r && comments.length > 1 ? '<details class="related"' +
       (replyIds(r).some(id => fullAt === 'r:' + id) ? ' open' : '') + '><summary>' +
@@ -1074,7 +1556,7 @@ import { mergeDraft, reconcile, replyIds, hasFeedback, outcomeIssue } from './re
     return head + (r ? '<div class="rp-b">' + comments[0] + extra +
         `<div class="rp-h ag">${agentGlyph()}<b>${esc(S.agent || t('agent'))}</b>${lab ? `<span class="lab">${lab}</span>` : ''}</div><p class="rp-t">${esc(r.text || t('reply_done'))}</p>`
       : `<div class="rp-h own">${agentGlyph()}<b>${esc(c.title)}</b></div><div class="rp-b">` + (c.note ? `<p class="rp-n">${esc(c.note)}</p>` : '')) +
-      LOST + (live() || said ? `<textarea class="fld" rows="1" data-in="${r ? 'rc' : 'cc'}" data-id="${r ? esc(r.to) : 'c' + (i + 1)}" placeholder="${t(ask)}" aria-label="${t(r && r.state === 'question' ? ask : 'see_comment')}"${live() ? '' : ' readonly'}>${esc(raw)}</textarea>` : '') +
+      LOST + (live() || said ? withFiles(walkKey(kind, i), `<textarea class="fld" rows="1" data-in="${r ? 'rc' : 'cc'}" data-id="${r ? esc(r.to) : 'c' + (i + 1)}" placeholder="${t(ask)}" aria-label="${t(r && r.state === 'question' ? ask : 'see_comment')}"${live() ? '' : ' readonly'}>${esc(raw)}</textarea>`, live()) : '') +
       (live() && at >= 0 ? `<div class="w-nav"><button type="button" class="${cls}" data-act="w-next" data-last="${at === all - 1 ? 1 : ''}">${I('check')}<span>${text}</span></button><small>${t('walk_of', { k: at + 1, n: all })}</small></div>` : '') +
       '</div></article>';
   }
@@ -1093,6 +1575,161 @@ import { mergeDraft, reconcile, replyIds, hasFeedback, outcomeIssue } from './re
     return `<div class="hand" aria-hidden="true"${verdict() === 'approve' ? '' : ' hidden'}><span class="hand-t"><span>${t('hint_1')}</span><span>${t('hint_2')}</span></span>` +
       '<svg viewBox="0 0 100 100"><path d="M0 7C36 2 64 16 67 50c2 18 2 32 2 44"/><path d="M59 83c4 5 7 9 10 13 3-6 6-10 10-14"/></svg></div>';
   }
+  /* Подсказки от руки: рисовать — под окном комментария, приложить файл — в панели, у открытой карточки и поля внизу. Правило против перегруза: на экране одна; пропадает навсегда,
+     как только человек это сделал, закрыл её крестиком или увидел три раза. Счёт хранит сервер на все ревью */
+  const TIP_MAX = 3, tipLeft = k => (S?.prefs?.tips?.[k] ?? TIP_MAX) < TIP_MAX;
+  function tipCount(k, n) {
+    if (!tipLeft(k)) return;
+    S.prefs.tips = { ...S.prefs.tips, [k]: Math.min(TIP_MAX, (S.prefs.tips[k] || 0) + n) };
+    fetch(API + 'prefs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tips: S.prefs.tips }) }).catch(() => {});
+  }
+  const tipHtml = k => `<div class="tipl" data-tipl="${k}" hidden><svg viewBox="0 0 54 40" aria-hidden="true"><path d="M50 31C30 34 12 27 9 6"/><path d="M3 13C5 10 7 7 9 4c3 3 5 5 8 7"/></svg><span><i>${t('tip_' + k)}</i></span><button type="button" data-act="tip-off" data-k="${k}" aria-label="${t('tip_off')}" data-tip="${t('tip_off')}">${I('close')}</button></div>`;
+  function tipDone(k) { tipCount(k, TIP_MAX); sideOff.add(k); if (k === 'file') fileTipLast = false; composer.querySelector(`[data-tipl="${k}"]`)?.remove(); if (k === 'file') placeFileTip(); else if (k === sideKey) placeSideTip(); }
+  /* цвет страницы под точкой окна: слои сверху вниз, первый непрозрачный. Прозрачная накладка поверх страницы не мешает, в свой фрейм заглядываем;
+     картинка, узор и чужой фрейм — считаем тёмными */
+  const TIP_DARK = [24, 24, 27];
+  function layerTone(doc, x, y) {
+    for (const el of doc.elementsFromPoint(x, y)) {
+      if (el.tagName === 'IFRAME') {
+        const r = el.getBoundingClientRect(), k = r.width / (el.offsetWidth || 1) || 1;
+        try { if (el.contentDocument) return layerTone(el.contentDocument, (x - r.left) / k, (y - r.top) / k); } catch { /* чужой адрес */ }
+        return TIP_DARK;
+      }
+      const cs = doc.defaultView.getComputedStyle(el);
+      if (/^(IMG|VIDEO|CANVAS)$/.test(el.tagName) || cs.backgroundImage !== 'none') return TIP_DARK;
+      paint.clearRect(0, 0, 1, 1); paint.fillStyle = cs.backgroundColor; paint.fillRect(0, 0, 1, 1);
+      const [r, g, b, a] = paint.getImageData(0, 0, 1, 1).data; if (a > 127) return [r, g, b];
+    }
+    return /dark/.test(doc.defaultView.getComputedStyle(doc.documentElement).colorScheme) ? [18, 18, 18] : [255, 255, 255];
+  }
+  function toneAt(x, y) {
+    const f = frame.getBoundingClientRect();
+    if (x > f.left && x < f.right && y > f.top && y < f.bottom) return layerTone(fdoc(), (x - f.left) / scale, (y - f.top) / scale);
+    const p = panel.getBoundingClientRect(), bg = getComputedStyle(x > p.left && x < p.right ? panel : document.body).backgroundColor;
+    return (bg.match(/[\d.]+/g) || TIP_DARK).slice(0, 3).map(Number);
+  }
+  const lum = c => { const v = c.map(x => (x /= 255) <= .03928 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4); return .2126 * v[0] + .7152 * v[1] + .0722 * v[2]; };
+  /* Цвет подсказки по странице под словами: сетка точек 7 × 4, большинство решает, светлое это место или тёмное; одна точка могла бы попасть
+     на кнопку или стык блоков. Тень берёт самый частый цвет победившей стороны. Уже выбранное меняется только при перевесе в 60%, чтобы
+     подсказка не мигала на границе при прокрутке. Зелёный — как у стрелки к «Принять»: светлый для тёмных страниц, тёмный для светлых */
+  function tint(el, words) {
+    const r = words.getBoundingClientRect(), sides = [[], []];
+    for (let i = 0; i < 7; i++) for (let j = 0; j < 4; j++) { const c = toneAt(r.left + r.width * (i + .5) / 7, r.top + r.height * (j + .5) / 4); sides[+(lum(c) > .29)].push(c.join(' ')); }
+    const share = sides[1].length / 28, was = el.dataset.page, light = was === 'light' ? share > .4 : was === 'dark' ? share >= .6 : share >= .5;
+    const list = sides[+light], count = {}; for (const c of list) count[c] = (count[c] || 0) + 1;
+    el.dataset.page = light ? 'light' : 'dark';
+    el.style.setProperty('--tone', Object.keys(count).sort((a, b) => count[b] - count[a])[0]); el.style.color = light ? '#04845a' : '#34d399';
+  }
+  let toneT = 0;
+  /* подсказка лежит на самой странице: стоит под значком, цвет берёт тот, что на этом фоне виднее, тень — цвета страницы.
+     Места под окном нет — молчит и показом это не считается */
+  function placeTip(x, y, h, free) {
+    const el = composer.querySelector('.tipl'); if (!el) return;
+    if (el.hidden === free) {
+      el.hidden = !free;
+      if (free && !el.dataset.seen) { el.dataset.seen = '1'; tipCount(el.dataset.tipl, 1); }
+    }
+    if (!free) return;
+    const icon = composer.querySelector('[data-act="ink"]');
+    el.style.setProperty('--x', icon.getBoundingClientRect().left + icon.offsetWidth / 2 - composer.getBoundingClientRect().left - 9 + 'px');
+    if (performance.now() - toneT < 150) return; toneT = performance.now();
+    try {
+      tint(el, el.querySelector('span'));
+    } catch { /* фрейм перезагружается */ }
+  }
+  /* «Вставьте или перетащите файл»: одни слова и две стрелки, вверх к полю открытой карточки и вниз к общему полю. Слова в две строки стоят
+     посередине свободного места под списком; список длинный — только нижняя стрелка над подвалом, чтобы не чертить по чужим строкам. Молчит, пока видна стрелка к «Принять»,
+     открыто меню или окно комментария */
+  const fileTip = document.createElement('div'); fileTip.className = 'ftip'; fileTip.hidden = true; document.body.append(fileTip);
+  let fileTipSeen = false, fileTipKey = '', fileTipLast = false;   /* третий показ засчитан, но сам ещё виден */
+  /* стрелка выходит из слов вбок и плавно поворачивает к полю: dir 1 — вниз, -1 — вверх */
+  const arrowTo = (x1, y1, x2, y2, dir) => {
+    const side = Math.sign(x2 - x1), len = Math.abs(y2 - y1), bow = Math.min(10, len / 12) * side;
+    return `<path d="M${x1} ${y1}C${x2 - side * 6} ${y1 - dir * 3} ${x2 + bow} ${y1 + dir * Math.min(26, len * .3)} ${x2 + bow * .6} ${y1 + dir * len * .55}Q${x2 + bow * .35} ${y1 + dir * len * .8} ${x2} ${y2}"/><path d="M${x2 - 6} ${y2 - 8 * dir}L${x2} ${y2}L${x2 + 6} ${y2 - 8 * dir}"/>`;
+  };
+  /* стрелки меряют слова, поэтому подсказка ждёт рукописный шрифт; не загрузился — встанет запасной */
+  let handFont = 0;
+  function handReady() {
+    if (!handFont) { handFont = 1; document.fonts.load("600 23px 'FK Hand'", t('tip_file')).catch(() => {}).then(() => { handFont = 2; }); }
+    return handFont === 2;
+  }
+  function placeFileTip() {
+    const field = panel.querySelector('.it.cur:not(.nt) .fw.ed'), foot = panel.querySelector('.pf .cmp[data-files]'), list = panel.querySelector('.list');
+    const on = !!(S && UI.open && field && foot && live() && (tipLeft('file') || fileTipLast) && !picking && !view && pop.hidden && wn.hidden && !field.querySelector('.fc') && !sideKey && (!panel.classList.contains('hinted')) && handReady());
+    let key = '';
+    if (on) {
+      const p = panel.getBoundingClientRect(), f = field.getBoundingClientRect(), c = foot.getBoundingClientRect(), l = list.getBoundingClientRect(), last = list.lastElementChild.getBoundingClientRect();
+      const free = c.top - last.bottom >= 130, H = free ? 46 : 23;
+      const y = Math.round(free ? Math.min((last.bottom + c.top - H) / 2, f.bottom + 420) - 2 : l.bottom - 40), up = free && f.bottom > l.top;
+      key = [p.left, p.width, y, f.right, f.bottom, c.top, up].map(v => (typeof v === 'number' ? Math.round(v) : v)).join();
+      if (key !== fileTipKey) {
+        const w = p.width, X = f.right - p.left - 17, top = Math.round(f.bottom - y) + 5, bottom = Math.round(c.top - y) - 3, lines = t('tip_file').split('\n');
+        fileTip.innerHTML = `<svg aria-hidden="true"></svg><span>${(free ? lines : [lines.join(' ')]).map(x => `<i>${x}</i>`).join('')}</span><button type="button" data-act="tip-off" data-k="file" aria-label="${t('tip_off')}" data-tip="${t('tip_off')}">${I('close')}</button>`;
+        fileTip.hidden = false; Object.assign(fileTip.style, { left: p.left + 'px', width: w + 'px' });
+        const [first, second] = [...fileTip.querySelectorAll('i')].map(x => x.getBoundingClientRect());
+        fileTip.firstChild.innerHTML = up ? arrowTo(Math.round(first.right - p.left) + 9, 13, X, top, -1) + arrowTo(Math.round(second.left - p.left) - 9, 38, 27, bottom, 1) : arrowTo(Math.round(first.left - p.left) - 7, 15, 27, bottom, 1);
+        fileTip.style.top = y + 'px';
+      }
+    }
+    panel.classList.toggle('ftipped', !!key);
+    fileTipKey = key; if (fileTip.hidden !== !key) fileTip.hidden = !key;
+    if (key && !fileTipSeen) { fileTipSeen = true; tipCount('file', 1); fileTipLast = !tipLeft('file'); }
+  }
+  fileTip.addEventListener('click', act);
+  /* Первые шаги: слова на странице сбоку от панели, стрелка входит в панель. Сначала комментарий к месту; у открытого вопроса — что вариант
+     видно на странице; после первого комментария — правка текста; видна рамка агента — что её можно убрать; пока агент работает — что можно дописать.
+     Для тех, кто уже пользовался FrontKick, сервер считает эти подсказки показанными */
+  const sideTip = document.createElement('div'); sideTip.className = 'tipl stip'; sideTip.hidden = true; document.body.append(sideTip);
+  let sideKey = '', sideAt = '', sideToneT = 0, noteStep = null;
+  const sideSeen = new Set();
+  const steps = () => (D.seen || []).length + Q().filter(answered).length + itemNotesN();
+  function sideWant() {
+    if (!S || !UI.open || picking || editing || view || !pop.hidden || !wn.hidden || gone) return null;
+    const left = k => tipLeft(k) || sideSeen.has(k) && !!S.prefs.tips && !sideOff.has(k), tools = UI.side === 'right' && tool === 'look';
+    if (S.status === 'working' && !S.finished) return left('more') && !X.text && !X.notes.length && !(S.sent?.extras || []).length ? ['more', panel.querySelector('.pf .cmp')] : null;
+    if (!live()) return null;
+    if (cur?.kind === 'q' && left('pick')) {
+      const q = curItem(), ops = panel.querySelectorAll('.it.cur .op');
+      if (q && !answered(q) && q.options.filter(o => o.view).length > 1 && ops[1]) return ['pick', ops[1]];
+    }
+    if (tools && left('note') && !D.notes.length && (noteStep === null || noteStep === steps())) return ['note', panel.querySelector('[data-tool="pin"]')];
+    if (tools && left('text') && cur?.kind === 'n' && !D.notes.some(n => n.kind === 'text')) return ['text', panel.querySelector('[data-tool="text"]')];
+    /* рамка агента видна на странице: её можно убрать и посмотреть на чистый дизайн */
+    if (tools && left('frames') && UI.frames && cur && cur.kind !== 'n' && ringEls.some(el => !el.hidden)) return ['frames', panel.querySelector('[data-act="frames"]')];
+    return null;
+  }
+  const sideOff = new Set();
+  function placeSideTip() {
+    let want = sideWant(); if (want && (!want[1] || !handReady())) want = null;
+    const k = want ? want[0] : '';
+    if (sideKey !== k) { sideKey = k; sideAt = ''; sideTip.hidden = !k; delete sideTip.dataset.page; panel.classList.toggle('sidetip', !!k); }
+    if (!k) return;
+    if (!sideSeen.has(k)) { sideSeen.add(k); tipCount(k, 1); if (k === 'note') noteStep = steps(); }
+    const p = panel.getBoundingClientRect(), r = want[1].getBoundingClientRect(), right = UI.side === 'right', up = k !== 'pick' && k !== 'more';
+    const at = [p.left, p.width, r.left, r.top, r.height, innerHeight].map(Math.round).join();
+    if (at !== sideAt) {
+      sideAt = at;
+      const lines = t('tip_' + k).split('\n'), edge = right ? p.left : p.right, dir = right ? 1 : -1;
+      /* крестик с дальней от стрелки стороны */
+      sideTip.classList.toggle('r', right);
+      sideTip.innerHTML = `<svg aria-hidden="true"></svg><span>${lines.map(x => `<i>${x}</i>`).join('')}</span><button type="button" data-act="tip-off" data-k="${k}" aria-label="${t('tip_off')}" data-tip="${t('tip_off')}">${I('close')}</button>`;
+      const span = sideTip.querySelector('span'), w = span.offsetWidth, x = right ? edge - w - 78 - span.offsetLeft : edge + 78, cy = r.top + r.height / 2;
+      /* к инструментам: нижняя строка вровень с просветом под шапкой, по нему и идёт стрелка; внизу остаётся место сообщению об отправке */
+      const y = up ? r.bottom - 18 : Math.min(innerHeight - 132, cy + 16);
+      Object.assign(sideTip.style, { left: x + 'px', top: y + 'px' });
+      /* начало стрелки — со стороны панели: к инструментам от нижней строки, вбок от верхней */
+      const x1 = right ? span.offsetLeft + w + 9 : -9, y1 = up ? 37 : 14;
+      const x2 = up ? r.left + r.width * .36 - x : (right ? r.left - 4 : r.right + 4) - x, y2 = (up ? r.bottom + 5 : cy) - y;
+      /* последняя опорная точка задаёт, откуда стрелка приходит; наконечник смотрит туда же */
+      const [cx, cy2] = up ? [x2 - 7, y2 + 13] : [x2 - 38 * dir, y2 + (y2 > y1 ? -4 : 6)];
+      const d = up ? `M${x1} ${y1}C${x1 + 40} ${y1 + 1} ${x2 - 70} ${y2 + 14} ${x2 - 34} ${y2 + 14}Q${cx} ${cy2} ${x2} ${y2}` : `M${x1} ${y1}C${x1 + 34 * dir} ${y1 + 2} ${cx} ${cy2} ${x2} ${y2}`;
+      const angle = Math.atan2(y2 - cy2, x2 - cx), wing = v => `${(x2 - 10 * Math.cos(angle + v)).toFixed(1)} ${(y2 - 10 * Math.sin(angle + v)).toFixed(1)}`;
+      const head = `M${wing(.55)}L${x2} ${y2}L${wing(-.55)}`;
+      sideTip.firstChild.innerHTML = `<path d="${d}"/><path d="${head}"/>`; sideToneT = 0;
+    }
+    if (performance.now() - sideToneT > 150) { sideToneT = performance.now(); try { tint(sideTip, sideTip.querySelector('span')); } catch { /* фрейм перезагружается */ } }
+  }
+  sideTip.addEventListener('click', act);
   // итог отправки: короткая подпись у выбора, полное название в подсказке стрелки, значок на стрелке
   const VERDICT_ICON = { changes: 'send', approve: 'check', reject: 'back' };
   function footHtml() {
@@ -1104,8 +1741,8 @@ import { mergeDraft, reconcile, replyIds, hasFeedback, outcomeIssue } from './re
     if (S.status === 'approved') return '<footer class="pf"><div class="work"><div class="work-h">' + I('done') + t('accepted') + '</div><small>' + t('approved_sub') + '</small></div></footer>';
     if (S.status === 'working' && S.finished) {
       return `<footer class="pf wk"><div class="work fin"><div class="work-h">${I('done')}${S.status === 'approved' ? t('accepted_at', { time: hhmm((S.sent || {}).sentAt) }) : t('agent_done')}</div><small>${t(S.status === 'approved' ? 'approved_sub' : 'done_sub')}</small></div>` +
-        `<div class="cmp"><textarea class="fld bare" rows="1" data-in="xt" placeholder="${t('ph_more')}" aria-label="${t('extra_send')}">${esc(X.text)}</textarea>` +
-        `<div class="row"><span class="xn"></span><span class="grow"></span><button type="button" class="arr" data-act="extra" aria-label="${t('extra_send')}" data-tip="${t('extra_send')}" data-key="⌘↵">${I('send')}</button></div></div></footer>`;
+        `<div class="cmp" data-files="text">${chips('text', filesOf('text'), true)}<textarea class="fld bare" rows="1" data-in="xt" placeholder="${t('ph_more')}" aria-label="${t('extra_send')}">${esc(X.text)}</textarea>` +
+        `<div class="row">${clipBtn('text')}<span class="xn"></span><span class="grow"></span><button type="button" class="arr" data-act="extra" aria-label="${t('extra_send')}" data-tip="${t('extra_send')}" data-key="⌘↵">${I('send')}</button></div></div></footer>`;
     }
     if (S.status === 'working') {
       const sent = S.sent || {};
@@ -1113,14 +1750,14 @@ import { mergeDraft, reconcile, replyIds, hasFeedback, outcomeIssue } from './re
       const steps = S.progress.length ? S.progress.map(p => p.text) : [S.delivered ? t('agent_working') : t('agent_waiting')];
       return '<footer class="pf wk"><ul class="steps wk">' + steps.map((p, i) => `<li class="${i < steps.length - 1 ? 'done' : 'now'}"><span class="dot"></span><div class="step">${esc(p)}</div></li>`).join('') +
         (sent.extras || []).filter(x => (x.text || '').trim()).map(x => `<li class="xs"><span class="dot"></span><div class="step">${t('extra_at', { time: hhmm(x.at), text: esc(x.text.trim()) })}</div></li>`).join('') + '</ul>' +
-        `<div class="cmp"><textarea class="fld bare" rows="1" data-in="xt" placeholder="${t('ph_extra')}" aria-label="${t('extra_send')}">${esc(X.text)}</textarea>` +
-        `<div class="row"><span class="xn"></span><span class="grow"></span><span class="orb" role="status" aria-label="${S.delivered ? t('agent_working') : t('agent_waiting')}">` +
+        `<div class="cmp" data-files="text">${chips('text', filesOf('text'), true)}<textarea class="fld bare" rows="1" data-in="xt" placeholder="${t('ph_extra')}" aria-label="${t('extra_send')}">${esc(X.text)}</textarea>` +
+        `<div class="row">${clipBtn('text')}<span class="xn"></span><span class="grow"></span><span class="orb" role="status" aria-label="${S.delivered ? t('agent_working') : t('agent_waiting')}">` +
         '<svg class="orbit" viewBox="0 0 34 34" aria-hidden="true"><circle class="track" cx="17" cy="17" r="15.5"/><circle class="run" cx="17" cy="17" r="15.5" pathLength="100"/></svg>' +
         `<button type="button" class="arr" data-act="extra" aria-label="${t('extra_send')}" data-tip="${t('extra_send')}" data-key="⌘↵">${I('send')}</button></span></div></div></footer>`;
     }
     const v = verdict(), label = t('v_' + v);
-    return `<footer class="pf">${hintHtml()}${lost}<div class="cmp"><textarea class="fld bare" rows="1" data-in="overall" placeholder="${t('ph_overall')}" aria-label="${t('overall_comment')}">${esc(D.overall)}</textarea>` +
-      `<div class="row"><span class="stat"></span><span class="saved" role="status"></span><span class="grow"></span>` +
+    return `<footer class="pf">${hintHtml()}${lost}<div class="cmp" data-files="overall">${chips('overall', filesOf('overall'), true)}<textarea class="fld bare" rows="1" data-in="overall" placeholder="${t('ph_overall')}" aria-label="${t('overall_comment')}">${esc(D.overall)}</textarea>` +
+      `<div class="row">${clipBtn('overall')}<span class="stat"></span><span class="saved" role="status"></span><span class="grow"></span>` +
       `<button type="button" class="vsel" data-act="verdict" aria-haspopup="menu" aria-expanded="false" data-v="${v}" aria-label="${t('other_verdict')}">${t('vs_' + v)}${I('chev')}</button>` +
       `<button type="button" class="arr${waiting(v) ? ' wait' : ''}" data-act="send" data-v="${v}" aria-label="${label}" data-tip="${label}" data-key="⌘↵">${I(VERDICT_ICON[v])}</button></div></div></footer>`;
   }
@@ -1173,7 +1810,7 @@ import { mergeDraft, reconcile, replyIds, hasFeedback, outcomeIssue } from './re
   /* кнопка досылки: активна, когда есть ответ на пропущенный вопрос или текст */
   function drawExtra() {
     const b = panel.querySelector('[data-act="extra"]'); if (!b) return;
-    const n = extraN(), m = D.notes.filter(x => x.add).length; b.disabled = !n && !m && !X.text.trim();
+    const n = extraN(), m = D.notes.filter(x => x.add).length; b.disabled = !n && !m && !X.text.trim() && !X.files?.text;
     const xn = panel.querySelector('.xn');
     if (xn) {
       xn.textContent = n || m ? t('extra_count', { n: n + m }) : '';
@@ -1193,9 +1830,10 @@ import { mergeDraft, reconcile, replyIds, hasFeedback, outcomeIssue } from './re
     }
     const stat = panel.querySelector('.stat');
     if (stat) {
-      const back = Object.values(D.reopened).filter(t => (t || '').trim()).length;
+      const back = new Set([...Object.keys(D.reopened).filter(k => (D.reopened[k] || '').trim()), ...Object.keys(D.files || {}).filter(k => k.startsWith('r:')).map(k => k.slice(2))]).size;
       const said = notes + itemNotesN();
       stat.innerHTML = [said ? tn('comments_n', said) : '', back ? tn('backs_n', back) : ''].filter(Boolean).join(', ');
+      if (stat.textContent) stat.dataset.tip = stat.textContent; else delete stat.dataset.tip;
     }
     /* итог меняется, пока человек печатает: стрелка и подпись выбора догоняют его без перерисовки списка */
     const v = verdict(), vs = panel.querySelector('.vsel');
@@ -1225,7 +1863,7 @@ import { mergeDraft, reconcile, replyIds, hasFeedback, outcomeIssue } from './re
       if (b.classList.contains('open') && e.target.closest('.body')) return;
       return go(b.dataset.kind, b.dataset.kind === 'c' || b.dataset.kind === 'r' ? +id : id); }
     if (k === 'opt') { const q = Q().find(x => x.id === b.dataset.q); return answer(q, +b.dataset.i); }
-    if (k === 'peek') { const q = Q().find(x => x.id === b.dataset.q); cur = {kind:'q', id:q.id}; preview = q.options[+b.dataset.i].view; show(preview); dirty = true; return draw(); }
+    if (k === 'peek') { tipDone('pick'); const q = Q().find(x => x.id === b.dataset.q); cur = {kind:'q', id:q.id}; preview = q.options[+b.dataset.i].view; show(preview); dirty = true; return draw(); }
     if (k === 'accept-send') { for (const q of Q()) if (!answered(q)) D.answers[q.id] = Object.assign(D.answers[q.id] || { comment: '' }, { choice: recOf(q), label: q.options[recOf(q)].title }); D.verdict = 'changes'; changed(); closeMenu(); draw(); return send(); }
     if (k === 'w-next') {
       const list = walk(), at = cur ? list.findIndex(([a, i]) => a === cur.kind && i === cur.id) : -1; if (at < 0) return;
@@ -1241,15 +1879,25 @@ import { mergeDraft, reconcile, replyIds, hasFeedback, outcomeIssue } from './re
       scrollToCur();
       const rect = n.view === loc() && noteRectSafe(n);
       if (!rect) return toast(t('shot_restore'));
-      attachShot(n, renderShot(rect));
+      attachShot(n, n.ink ? inkShot({ ...n, el: areaAnchor(n), rect: fullRect(n), hold: n.hold && { ...n.hold, el: areaAnchor(n) } }, n.ink) : renderShot(rect));
       draw(); return;
     }
+    if (k === 'tip-off') { tipDone(b.dataset.k); return composer.querySelector('textarea')?.focus(); }
+    if ((k === 'file' || k === 'shot') && b.querySelector('img') && !(e.metaKey || e.ctrlKey || e.shiftKey)) { e.preventDefault(); return k === 'shot' ? viewShot(id) : viewFile(b.dataset); }
+    if (k === 'attach') { pickFor = b.dataset.key2; return picker.click(); }
+    if (k === 'unfile') return setFiles(b.dataset.key2, filesOf(b.dataset.key2).filter(f => f.file !== id));
+if (k === 'ink') { inkTool = inkTool === b.dataset.k ? '' : b.dataset.k; if (inkTool) { UI.ink = inkTool; keepUI(); } inkSync(); return composer.querySelector('textarea').focus(); }
+    if (k === 'palette') return palette(composer.querySelector('.pal').hidden);
+    if (k === 'ink-color') { UI.inkColor = b.dataset.k; keepUI(); if (!inkTool) inkTool = UI.ink || 'pen'; palette(false); inkSync(); return composer.querySelector('textarea').focus(); }
+    if (k === 'ink-undo') { picking.ink.pop(); inkSync(); return composer.querySelector('textarea').focus(); }
+    if (k === 'save-note') return saveNote();
+    if (k === 'cancel') return closeComposer();
     if (k === 'del') return removeNote(id);
     if (k === 'more') { fullAt = fullAt === id ? '' : id; return draw(); }
     if (k === 'toq') { const a = asks()[0], q = Q().find(x => reOf(x).length); return a ? go(...a) : q ? go('q', q.id) : null; }
     if (k === 'tool') return setTool(b.dataset.tool === tool && tool !== 'look' ? 'look' : b.dataset.tool);
     if (k === 'fold') { UI.open = !UI.open; keepUI(); draw(); return (UI.open ? panel : rail).querySelector('[data-act="fold"]')?.focus(); }
-    if (k === 'frames') { UI.frames = !UI.frames; keepUI(); dirty = true; return draw(); }
+    if (k === 'frames') { tipDone('frames'); UI.frames = !UI.frames; keepUI(); dirty = true; return draw(); }
     if (k === 'group') { UI.device = UI.last[b.dataset.group] || DEVICES.find(d => d.group === b.dataset.group).id; keepUI(); draw(); return toast(t('screen_toast', { screen: deviceText() })); }
     if (k === 'menu') return menu(b, viewMenu());
     if (k === 'devices') return menu(b, deviceMenu());
@@ -1302,7 +1950,7 @@ import { mergeDraft, reconcile, replyIds, hasFeedback, outcomeIssue } from './re
     if (k === 'rc') { D.reopened[t.dataset.id] = t.value; walkBtnSync(); }
     if (k === 'cc') {
       const i = +t.dataset.id.slice(1) - 1, c = S.brief.changes[i], box = D.changeNotes || (D.changeNotes = {});
-      if (c && t.value.trim()) box[t.dataset.id] = { item: i + 1, title: c.title, view: c.view || '', comment: t.value }; else delete box[t.dataset.id];
+      if (c && t.value.trim()) box[t.dataset.id] = { item: i + 1, title: c.title, view: c.view || '', comment: t.value }; else if (!D.files?.['c:' + t.dataset.id]) delete box[t.dataset.id]; else box[t.dataset.id].comment = '';
       walkBtnSync();
     }
     changed();
@@ -1429,6 +2077,14 @@ import { mergeDraft, reconcile, replyIds, hasFeedback, outcomeIssue } from './re
   /* ---------- клавиши: и в этом окне, и когда фокус внутри макета ---------- */
   function onKey(e) {
     const t = e.target, typing = t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+    if (t === fieldEd) return;
+    if (view) {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); return closeViewer(); }
+      if (e.key === 'Enter' && !e.isComposing && !e.target.closest?.('[data-v="close"]')) { e.preventDefault(); e.stopPropagation(); return saveViewer(); }
+      if ((e.metaKey || e.ctrlKey) && e.code === 'KeyZ') { e.preventDefault(); e.stopPropagation(); return undoView(); }
+      if (e.key === 'Tab') { const f = [...viewer.querySelectorAll('button:not(:disabled)')], i = f.indexOf(document.activeElement); e.preventDefault(); f[(i + (e.shiftKey ? -1 : 1) + f.length) % f.length].focus(); }
+      return;
+    }
     if (!wn.hidden) {
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeNotes(); }
       if (e.key === 'Tab') { const f = [...wn.querySelectorAll('a[href], button:not(:disabled)')], i = f.indexOf(document.activeElement); e.preventDefault(); f[(i + (e.shiftKey ? -1 : 1) + f.length) % f.length].focus(); }
@@ -1444,7 +2100,7 @@ import { mergeDraft, reconcile, replyIds, hasFeedback, outcomeIssue } from './re
     if (typing && t.ownerDocument !== document) return;
     if (e.key === 'Escape') {
       if (!pop.hidden) { e.preventDefault(); return closeMenu(); }
-      if (!composer.hidden) { e.preventDefault(); return closeComposer(); }
+      if (!composer.hidden) { e.preventDefault(); e.stopPropagation(); return escComposer(); }
       if (typing && panel.contains(t)) return t.blur();
       if (tool !== 'look') { e.preventDefault(); e.stopPropagation(); return setTool('look'); }
       if (cur) { e.preventDefault(); return collapse(); }
@@ -1455,7 +2111,7 @@ import { mergeDraft, reconcile, replyIds, hasFeedback, outcomeIssue } from './re
     let hit = true;
     if (e.code === 'KeyJ') step(1); else if (e.code === 'KeyK') step(-1);
     else if (e.code === 'KeyN') nextLeft();
-    else if (e.code === 'KeyF') { UI.frames = !UI.frames; keepUI(); dirty = true; draw(); }
+    else if (e.code === 'KeyF') { tipDone('frames'); UI.frames = !UI.frames; keepUI(); dirty = true; draw(); }
     else if (tools[e.code]) setTool(tools[e.code] === tool ? 'look' : tools[e.code]);
     else if (e.code === 'Backslash') { UI.open = !UI.open; keepUI(); draw(); }
     else if (e.key === '?' && panel.querySelector('[data-act="menu"]')?.offsetParent) { keysOpen = true; viewMenuAt('[data-act="keys"]'); }
@@ -1504,19 +2160,20 @@ import { mergeDraft, reconcile, replyIds, hasFeedback, outcomeIssue } from './re
     submit(v, force);
   }
   function sendExtra() {
+    tipDone('more');
     if (!S || !after() || gone || sending) return;
-    if (!extraN() && !X.notes.length && !X.text.trim()) return toast(t('nothing_extra'));
+    if (!extraN() && !X.notes.length && !X.text.trim() && !X.files?.text) return toast(t('nothing_extra'));
     submit('extra');
   }
   async function submit(v, force) {
-    if (capturing.size) return toast(t('capture_wait'));
+    if (capturing.size) return toast(t(Object.keys(uploading).length ? 'file_wait' : 'capture_wait'));
     sending = true;
     const tag = syncTag(), original = cloneDraft(currentDraft()), extra = v === 'extra';
     try {
       if (!await putDraft()) return toast(t('saved_fail'));
       if (!matches(tag) || JSON.stringify(original) !== JSON.stringify(currentDraft())) return toast(t('updated_check'));
       const payload = extra ? { ...X, notes:X.notes.map(({add,...n}) => n) }
-        : { ...D, verdict:v, device:deviceText(), acceptAll:force === 'approve' };
+        : { ...D, lost: { ...missed, ...D.lost }, verdict:v, device:deviceText(), acceptAll:force === 'approve' };
       const res = await fetch(API + (extra ? 'extra' : 'submit'), { method:'POST', headers:{'content-type':'application/json'},
         body:JSON.stringify({ ...payload, _sync:syncTag() }) });
       const data = await res.json();
@@ -1553,8 +2210,8 @@ import { mergeDraft, reconcile, replyIds, hasFeedback, outcomeIssue } from './re
       const rec = read(recoveryKey());
       let d = cloneDraft(base);
       if (rec.tag && matches(rec.tag) && rec.tag.version === S.draftVersion) d = rec.draft;
-      X = { answers:{}, notes:[], text:'' };
-      if (fresh) { cur = null; preview = ''; lostAt = 0; }
+      X = { answers:{}, notes:[], text:'', files:{} };
+      if (fresh) { cur = null; preview = ''; lostAt = 0; for (const k in missed) delete missed[k]; met.clear(); }
       applyDraft(d);
       if (differs()) scheduleSave();
       if (fresh) {
@@ -1578,7 +2235,7 @@ import { mergeDraft, reconcile, replyIds, hasFeedback, outcomeIssue } from './re
   function refresh() {
     if (!stale) return;
     const a = document.activeElement;
-    if (!composer.hidden || editing || sending || (a && /^(TEXTAREA|INPUT)$/.test(a.tagName))) return;
+    if (!composer.hidden || editing || view || sending || capturing.size || (a && /^(TEXTAREA|INPUT)$/.test(a.tagName))) return;
     stale = false; clearTimeout(saveT);
     reloadWhenUp();
   }
@@ -1589,7 +2246,7 @@ import { mergeDraft, reconcile, replyIds, hasFeedback, outcomeIssue } from './re
   }
   /* Панель новее сервера: файлы навыка обновили, а сервер этого ревью запущен прежней версией (у него нет api или оно меньше).
      Просим его обновиться: он увидит новую версию на диске и перезапустится ею, вкладка перезагрузится. Один раз на сборку панели. */
-  const API_LEVEL = 3;
+  const API_LEVEL = 4;
   function revive(again) {
     if (!S || (S.api || 1) >= API_LEVEL || updating) return;
     const key = 'frontkick-revive-' + S.build;

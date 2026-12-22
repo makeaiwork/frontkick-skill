@@ -96,3 +96,28 @@ test('work and redo require actionable feedback and never imply approval', () =>
     assert.equal(checkApproval(clean,{...draft,acceptAll:true}), false);
   }
 });
+
+test('attached files count as feedback, survive tabs and follow their field on amend', () => {
+  const f = file => ({file, name:file}), clean = {questions:[], changes:[], replies:[]};
+  assert.equal(outcomeIssue(clean, {files:{overall:[f('a')]}}, 'reject'), null);
+  assert.equal(outcomeIssue(clean, {files:{}}, 'changes'), 'changes_need');
+  assert.equal(checkApproval(clean, {acceptAll:true, files:{overall:[f('a')]}}), false);
+  const base = {files:{overall:[f('a'),f('b')]}};
+  const {draft,conflicts} = mergeDraft(base, {files:{overall:[f('a'),f('mine')]}}, {files:{overall:[f('a'),f('b'),f('theirs')], 'q:x':[f('q')]}});
+  assert.deepEqual(conflicts, []);
+  assert.deepEqual(draft.files.overall.map(x => x.file), ['a','theirs','mine']);
+  assert.deepEqual(draft.files['q:x'], [f('q')]);
+  const a = {title:'First'}, b = {title:'Second'}, gone = {title:'Gone'};
+  const d = reconcile({files:{'c:c2':[f('second')],'c:c3':[f('gone')],'n:u1':[f('note')],'q:test':[f('q')],'q:old':[f('old')]}},
+    {...brief,changes:[a,b,gone]}, {...brief,changes:[b,a]});
+  assert.deepEqual(d.files, {'c:c1':[f('second')], overall:[f('old'),f('gone')], 'n:u1':[f('note')], 'q:test':[f('q')]});
+});
+
+test('a drawing without words is feedback, on the page and on a snapshot', () => {
+  const clean = {questions:[], changes:[], replies:[]}, stroke = {k:'pen',c:'red',p:[[0,0],[5,5]]};
+  for (const note of [{kind:'area',ink:[stroke]},{kind:'area',marks:[{...stroke,w:3}]}]) {
+    assert.equal(outcomeIssue(clean,{notes:[note]},'reject'), null);
+    assert.equal(checkApproval(clean,{notes:[note],acceptAll:true}), false);
+  }
+  assert.equal(outcomeIssue(clean,{notes:[{kind:'area',ink:[]}]},'reject'), 'reject_need');
+});

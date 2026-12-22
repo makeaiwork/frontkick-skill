@@ -224,10 +224,48 @@ async function copyImage(doc,b,w,h,width,height) {
   return image;
 }
 
-export async function snapshot(doc, box, meta = {}) {
+// Readable on light and dark pages alike.
+export const INK = { red: '#ef4444', yellow: '#eab308', green: '#22c55e', blue: '#3b82f6', violet: '#a855f7' };
+/* Freehand marks, in page pixels from the top left corner of the commented place. */
+export function inkPath({ k, p, w = 3 }) {
+  const [a, b] = [p[0], p.at(-1)];
+  if (k === 'box') return `M${a[0]} ${a[1]}H${b[0]}V${b[1]}H${a[0]}Z`;
+  if (k === 'arrow') {
+    const angle = Math.atan2(b[1] - a[1], b[0] - a[0]), size = Math.min(14 * w / 3, Math.hypot(b[0] - a[0], b[1] - a[1]) / 2);
+    const wing = s => `${(b[0] - size * Math.cos(angle + s)).toFixed(1)} ${(b[1] - size * Math.sin(angle + s)).toFixed(1)}`;
+    return `M${a[0]} ${a[1]}L${b[0]} ${b[1]}M${wing(.5)}L${b[0]} ${b[1]}L${wing(-.5)}`;
+  }
+  // Midpoints as curve ends smooth the hand's jitter.
+  let d = `M${a[0]} ${a[1]}`;
+  for (let i = 1; i < p.length - 1; i++) d += `Q${p[i][0]} ${p[i][1]} ${(p[i][0] + p[i + 1][0]) / 2} ${(p[i][1] + p[i + 1][1]) / 2}`;
+  return d + `L${b[0]} ${b[1]}`;
+}
+// A picture opened in the panel: marks in its own pixels, line width kept per mark.
+export async function drawMarks(img, marks, type) {
+  const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
+  const ctx = c.getContext('2d');
+  if (type === 'image/jpeg') { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); }
+  ctx.drawImage(img, 0, 0, c.width, c.height); ctx.lineCap = ctx.lineJoin = 'round';
+  for (const s of marks) { ctx.strokeStyle = INK[s.c] || INK.red; ctx.lineWidth = s.w; ctx.stroke(new Path2D(inkPath(s))); }
+  const blob = await new Promise(done => c.toBlob(done, type, .92));
+  if (!blob) throw Error('Image unavailable');
+  return blob;
+}
+export async function drawInk(shot, ink) {
+  const image = new Image(); image.src = 'data:image/png;base64,' + shot.png; await image.decode();
+  const c = document.createElement('canvas'); c.width = image.naturalWidth; c.height = image.naturalHeight;
+  const ctx = c.getContext('2d'); ctx.drawImage(image, 0, 0);
+  ctx.scale(shot.scale, shot.scale); ctx.translate(shot.x, shot.y);
+  ctx.lineCap = ctx.lineJoin = 'round';
+  ctx.lineWidth = 3;
+  for (const s of ink) { ctx.strokeStyle = INK[s.c] || INK.red; ctx.stroke(new Path2D(inkPath(s))); }
+  return { ...shot, png: c.toDataURL().split(',')[1] };
+}
+
+export async function snapshot(doc, box, meta = {}, cover = box) {
   const w = doc.defaultView.innerWidth, h = doc.defaultView.innerHeight;
-  const b = { l:Math.max(0, Math.floor(box.l - margin)), t:Math.max(0, Math.floor(box.t - margin)),
-    r:Math.min(w, Math.ceil(box.r + margin)), b:Math.min(h, Math.ceil(box.b + margin)) };
+  const b = { l:Math.max(0, Math.floor(cover.l - margin)), t:Math.max(0, Math.floor(cover.t - margin)),
+    r:Math.min(w, Math.ceil(cover.r + margin)), b:Math.min(h, Math.ceil(cover.b + margin)) };
   const width = b.r-b.l, height = b.b-b.t;
   if (width <= 0 || height <= 0) throw Error('Selection outside viewport');
   const win = doc.defaultView, url = doc.URL, {scrollX,scrollY} = win;
@@ -242,6 +280,7 @@ export async function snapshot(doc, box, meta = {}) {
   ctx.scale(scale,scale);
   if (native) ctx.drawImage(image,b.l,b.t,width,height,0,0,width,height);
   else ctx.drawImage(image,0,0);
+  Object.assign(meta, { scale, x: box.l - b.l, y: box.t - b.t });
   meta.method = native ? 'browser' : 'approximate';
   const rgba = ctx.getImageData(0,0,c.width,c.height).data;
   if (rgba.every(v => v === 255)) throw Error('Blank snapshot');

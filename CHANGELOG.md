@@ -6,6 +6,32 @@ GitHub release text is printed from it by `node frontkick.mjs notes <version>`.
 Keep the format: a heading `## <version> — <YYYY-MM-DD>`, then `### en` and `### ru`, then one line
 per change: `- **Title.** One or two sentences.` Plain text only, no links or code. Newest first.
 
+## 0.4.0 — 2026-12-22
+
+### en
+
+- **Frames appear on the right screen.** In a multi-step form or an app with a login, the agent now names the screen its frame belongs to. On any other screen the card tells you where the place is and how to get there.
+- **An area moves with the page.** The outline, your drawing and the comment window scroll together with the content, even if the outline touched a fixed header. Comments from one step of a form no longer show on the others.
+- **Draw on the page.** Outline an area and use the pencil, arrow or rectangle right away, in one of five colors. The agent gets the drawing on the snapshot.
+- **Attach files.** Add images, PDF, Markdown, text and CSV files to any comment or answer: click the paperclip, drop a file on the card or paste a screenshot.
+- **Hints where you need them.** A handwritten arrow shows how to draw and attach a file. There is one hint at a time. It goes away for good once you try the feature, close the hint or see it three times.
+- **Pictures open in a window.** Click an attached picture or a snapshot to see it larger and draw on it. The original is kept, so you can remove the marks later.
+- **Easier text editing.** The cursor lands where you click and the frame hugs the words. You can also edit the hint inside a field.
+- **Hints for the first review.** Newcomers see how to comment, look at an option, edit text, hide the blue frame and add something while the agent works.
+- **A cleaner comment window.** It is more compact, the numbers on the page match the list, and your text stays if the page changes while you type.
+
+### ru
+
+- **Рамка стоит на нужном экране.** В анкете с шагами или приложении со входом агент теперь указывает, к какому экрану относится рамка. На другом экране карточка подскажет, где это место и как до него дойти.
+- **Область едет вместе со страницей.** Рамка, рисунок и окно комментария прокручиваются вместе с содержимым, даже если область задела неподвижную шапку. Комментарии с одного шага анкеты больше не видны на других.
+- **Рисуйте прямо на странице.** Обведите область и сразу берите карандаш, стрелку или рамку, на выбор пять цветов. Агент получит рисунок на снимке.
+- **Прикладывайте файлы.** К любому комментарию или ответу можно добавить картинку, PDF, Markdown, текст или CSV: нажмите скрепку, перетащите файл на карточку или вставьте снимок из буфера.
+- **Подсказки от руки.** Стрелка покажет, как рисовать и приложить файл. На экране всегда одна подсказка. Она пропадёт навсегда, когда вы попробуете сами, закроете её крестиком или увидите три раза.
+- **Картинки открываются в окне.** Нажмите на вложение или снимок, чтобы рассмотреть его и порисовать сверху. Исходник сохраняется, и пометки можно убрать позже.
+- **Править текст стало удобнее.** Курсор встаёт туда, куда вы нажали, а рамка обнимает сами слова. Можно поправить и подсказку внутри поля.
+- **Подсказки для первого ревью.** Новичок узнает, как оставить комментарий, посмотреть вариант, поправить текст, убрать синюю рамку и дописать, пока агент работает.
+- **Окно комментария стало аккуратнее.** Оно компактнее, номера на странице такие же, как в списке, а текст не пропадёт, если страница сменится, пока вы пишете.
+
 ## 0.3.0 — 2026-12-14
 
 ### en

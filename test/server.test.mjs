@@ -72,10 +72,54 @@ test('open --wait, disconnect, stale draft, amend, follow-up, implicit Codex wai
   assert.equal(end.code,0);
   assert.match(end.text,/REVIEW=CLOSED/);
   assert.ok(end.text.includes('REVIEW_DIR='+dir));
-  await tab.body.cancel();
+  await tab.body.cancel().catch(() => {}); // the server shuts down after approval and may drop the stream first
   assert.equal(fs.existsSync(path.join(dir,'server.json')),false);
   assert.match(run('queue',root,'--all'),/DONE/);
   assert.equal(JSON.parse(fs.readFileSync(path.join(dir,'state.json'))).rounds.length,2);
+});
+
+test('files are checked, stored in the review folder and reach the agent; vague frames are reported', {timeout:20000}, async t => {
+  const root = fs.mkdtempSync(path.join(tmpdir(), 'frontkick-files-')), file = path.join(root,'review.json');
+  const env = {...process.env, HOME:root, USERPROFILE:root};
+  fs.mkdirSync(path.join(root,'.config','frontkick'),{recursive:true});
+  fs.writeFileSync(path.join(root,'.config','frontkick','prefs.json'),'{"updates":false}');
+  const run = (...args) => execFileSync(process.execPath,[fk,...args],{env,encoding:'utf8',timeout:8000});
+  t.after(() => { if (fs.existsSync(path.join(root,'server.json'))) run('stop',file,'--now'); fs.rmSync(root,{recursive:true,force:true}); });
+  fs.writeFileSync(file, JSON.stringify({title:'Files',target:{origin:'http://127.0.0.1:9',entry:'/'},
+    changes:[{title:'Whole page',areas:['main']},{title:'Exact',when:{text:'Step'},areas:[{sel:'.q',text:'Name'}]}]}));
+  const out = run('open',file,'--no-browser');
+  await sleep(50); // let fetch drop sockets of the previous test's server: the port may be the same
+  assert.match(out,/change 1: area "main" is the whole page/);
+  assert.match(out,/change 1: no "when"/);
+  assert.doesNotMatch(out,/change 2/);
+  const url = /REVIEW_URL=(\S+)/.exec(out)[1] + 'api/';
+  const up = (name,body,headers={}) => fetch(url+'file?name='+encodeURIComponent(name),{method:'POST',body,headers});
+  assert.equal((await up('run.exe','MZ')).status,415);
+  assert.equal((await up('fake.png','text')).status,415);
+  assert.equal((await up('a.md','x',{origin:'http://evil.test'})).status,403);
+  assert.equal((await up('big.txt','x'.repeat(10e6+1))).status,400);
+  const md = await (await up('../../правки к форме.md','# Note')).json();
+  assert.match(md.file,/^[a-f0-9]{8}-правки-к-форме\.md$/);
+  const saved = path.join(root,'files',md.file);
+  assert.equal(fs.readFileSync(saved,'utf8'),'# Note');
+  const got = await fetch(url+'file?file='+encodeURIComponent(md.file));
+  assert.match(got.headers.get('content-type'),/^text\/plain/);
+  assert.equal((await fetch(url+'file?file='+encodeURIComponent('../state.json'))).status,404);
+  // Hint counters only grow, so a second tab cannot bring a hint back.
+  const zero = {ink:0,file:0,note:0,pick:0,text:0,frames:0,more:0};
+  const tips = async t => (await (await fetch(url+'prefs',{method:'POST',body:JSON.stringify({tips:t})})).json()).prefs.tips;
+  assert.deepEqual((await (await fetch(url+'state')).json()).prefs.tips,zero);
+  assert.deepEqual(await tips({ink:3,file:1,other:5}),{...zero,ink:3,file:1});
+  assert.deepEqual(await tips({ink:1,file:'x'}),{...zero,ink:3,file:1});
+  const forged = {file:'../../etc/passwd'};
+  assert.equal((await fetch(url+'submit',{method:'POST',body:JSON.stringify({verdict:'changes',files:{overall:[md,forged],'n:u':[md]},
+    notes:[{id:'n1',uid:'u',kind:'pin',path:'h1',screen:{step:'Property',head:'Camp'}}],
+    lost:{'c:0':{why:'wide',view:'/',areas:['main']},'c:1':{why:'away',view:'/',areas:['.q'],when:{text:'Step'}}}})})).status,200);
+  const text = run('wait',file);
+  assert.equal(text.split('Attached: '+saved).length,3);
+  assert.doesNotMatch(text,/passwd/);
+  assert.match(text,/On the screen: step "Property", heading "Camp"/);
+  assert.match(text,/## Screens the person did not reach[\s\S]*## Frames that did not point at one place/);
 });
 
 test('interactive commands listen for every display name and preserve each outcome', {

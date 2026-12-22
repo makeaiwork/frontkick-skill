@@ -14,7 +14,7 @@ export function validateChoices(brief, draft) {
 }
 
 export function hasExplanation(d) {
-  return !!(d.overall?.trim() || d.notes?.some(n => n.comment?.trim() || (n.kind === 'text' && n.before !== n.after)) ||
+  return !!(d.overall?.trim() || Object.values(d.files || {}).some(list => list?.length) || d.notes?.some(n => n.comment?.trim() || n.ink?.length || n.marks?.length || (n.kind === 'text' && n.before !== n.after)) ||
     Object.values(d.reopened || {}).some(x => x?.trim()) ||
     Object.values(d.changeNotes || {}).some(x => x?.comment?.trim()) ||
     Object.values(d.answers || {}).some(a => a?.comment?.trim()));
@@ -38,6 +38,12 @@ export function checkApproval(brief, d) {
 
 export function reconcile(draft, before, after) {
   const d = { ...draft, answers: {}, lost: {}, seen: [], changeNotes: {}, reopened: {} };
+  /* Files follow the field they belong to. A field that is gone hands them to the overall comment. */
+  const files = {}, put = (key, list) => { if (list?.length) files[key] = [...(files[key] || []), ...list]; };
+  for (const [key, list] of Object.entries(draft.files || {})) {
+    if (/^[cr]:/.test(key)) continue;
+    put(!key.startsWith('q:') || after.questions.some(q => 'q:' + q.id === key) ? key : 'overall', list);
+  }
   for (const q of after.questions) {
     const answer = draft.answers?.[q.id];
     if (!answer) continue;
@@ -54,8 +60,10 @@ export function reconcile(draft, before, after) {
     before[key].forEach((item, i) => {
       const j = after[key].findIndex(x => k === 'r' ? replyIds(x).includes(item.to) : identify(x) === identify(item));
       const note = k === 'r' ? draft.reopened?.[item.to] : draft.changeNotes?.['c' + (i + 1)];
+      const attached = draft.files?.[k === 'r' ? 'r:' + item.to : 'c:c' + (i + 1)];
+      put(j === -1 ? 'overall' : k === 'r' ? 'r:' + after[key][j].to : 'c:c' + (j + 1), attached);
       if (j === -1) {
-        if (note) d.overall = [d.overall, (item.title || item.to) + ': ' + (note.comment || note)].filter(Boolean).join('\n');
+        if (typeof note === 'string' ? note.trim() : note?.comment?.trim()) d.overall = [d.overall, (item.title || item.to) + ': ' + (typeof note === 'string' ? note : note.comment)].filter(Boolean).join('\n');
         return;
       }
       if (draft.seen?.includes(k + i) && equal(item, after[key][j])) d.seen.push(k + j);
@@ -67,6 +75,7 @@ export function reconcile(draft, before, after) {
       else d.changeNotes['c' + (j + 1)] = { ...note, item: j + 1, title: after[key][j].title, view: after[key][j].view || '' };
     });
   }
+  if (draft.files) d.files = files;
   return d;
 }
 
@@ -87,6 +96,15 @@ export function mergeDraft(base, local, remote, preferRemote = false) {
   const d = {};
   for (const key of ['answers','changeNotes','reopened','overall','text','verdict','lost']) {
     if (key in local || key in remote) d[key] = merge(base[key], local[key], remote[key], key);
+  }
+  // Files added to one field in two tabs are all kept, removed ones stay removed.
+  if (local.files || remote.files) {
+    d.files = {};
+    for (const key of new Set([...Object.keys(local.files || {}), ...Object.keys(remote.files || {})])) {
+      const of = x => x.files?.[key] || [], has = (x, f) => of(x).some(y => y.file === f.file);
+      const list = [...of(remote).filter(f => has(local, f) || !has(base, f)), ...of(local).filter(f => !has(remote, f) && !has(base, f))];
+      if (list.length) d.files[key] = list;
+    }
   }
   if (local.seen) d.seen = [...new Set([...(remote.seen || []), ...local.seen])];
   const byId = x => Object.fromEntries((x.notes || []).map(n => [n.uid || n.id, n]));

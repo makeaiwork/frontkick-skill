@@ -25,7 +25,7 @@ What the agent did comes as one list to go through, "Check what is done": its re
 
 ![A question about which billing to show first, with two comments already left on the page](assets/screenshots/review.png)
 
-Pin a comment to any element or outline an area. Your comments are numbered on the page and listed in the panel.
+Pin a comment to any element or outline an area. Your comments are numbered on the page and listed in the panel. A comment stays with its place when the page scrolls, and on a multi-step form it shows only on the step where you left it. Attach images, PDF, Markdown, text or CSV files to any comment or answer: use the paperclip, drop the file or paste a screenshot. Outline an area and draw on it with a pencil, an arrow or a rectangle: the agent gets the drawing on the snapshot.
 
 ![Pinning a comment to the Talk to sales button](assets/screenshots/comment.png)
 
