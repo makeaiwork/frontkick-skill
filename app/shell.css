@@ -115,7 +115,7 @@ body[data-open='false'] .panel { display: none; }
 /* длинное слово без пробелов переносится, а не расширяет карточку */
 .list, .composer { overflow-wrap: anywhere; }
 .list { overflow-x: hidden; }
-.gh { display: flex; align-items: baseline; gap: 6px; padding: 16px 14px 6px; color: var(--fg2); font-size: 12px; line-height: 16px; font-weight: 600; }
+.gh { display: flex; align-items: baseline; gap: 6px; margin-bottom: 0; padding: 16px 14px 6px; color: var(--fg2); font-size: 12px; line-height: 16px; font-weight: 600; }
 /* число пунктов в кружке: не сливается с цифрой в самом заголовке («из круга 2») */
 .gh .n { align-self: center; display: inline-grid; place-items: center; min-width: 18px; height: 18px; margin-left: 2px; padding: 0 5px; border-radius: 9px; background: var(--line); color: var(--fg2); font-size: 11px; line-height: 1; font-weight: 600; font-variant-numeric: tabular-nums; }
 .gh .n:empty { display: none; }
@@ -125,6 +125,10 @@ body[data-open='false'] .panel { display: none; }
 .sw { display: inline-flex; align-items: center; gap: 6px; padding: 2px 0; border: 0; background: none; color: var(--fg2); font-size: 12px; line-height: 16px; font-weight: 500; white-space: nowrap; }
 /* строка «Вопросы»: счёт слева, действия справа */
 .gh.qh { position: sticky; top: 0; z-index: 3; align-items: center; gap: 8px; margin-top: 6px; padding: 10px 14px 8px; background: var(--panel); }
+/* новый раздел после списка: над заголовком заметно больше воздуха (26px), чем под ним (18px), чтобы он читался вместе со своим списком */
+.gh + .it { margin-top: 10px; }
+.it + .gh { margin-top: 10px; }
+.it + .gh.qh { margin-top: 16px; }
 .gh .meter { flex: none; margin-left: 2px; font-weight: 500; }
 .gh.qh { white-space: nowrap; }
 .gh.qh:has(.toq) .meter .bar { width: 36px; }
@@ -140,6 +144,8 @@ body[data-open='false'] .panel { display: none; }
 .sw[aria-checked='true'] i::after { translate: 12px 0; }
 /* подпись группы вопросов: тихая строка с линией, не заголовок */
 .sub { display: flex; align-items: center; gap: 8px; margin: 0; padding: 14px 14px 5px; color: var(--fg3); font-size: 12px; line-height: 16px; font-weight: 500; }
+/* группа сразу под заголовком раздела: до её подписи столько же, сколько от заголовка до первой карточки */
+.gh + .sub { padding-top: 6px; }
 .sub > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sub i { flex: 1; min-width: 12px; height: 1px; background: var(--line); }
 .sub .n { font-variant-numeric: tabular-nums; }
