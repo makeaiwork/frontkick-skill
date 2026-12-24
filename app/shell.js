@@ -62,6 +62,7 @@ import { mergeDraft, reconcile, replyIds, hasFeedback, outcomeIssue } from './re
     github: '<path d="M12 3.5a8.5 8.5 0 0 0-2.7 16.6c.4.1.6-.2.6-.4v-1.6c-2.4.5-2.9-1-2.9-1-.4-1-1-1.3-1-1.3-.8-.5.1-.5.1-.5.9.1 1.3.9 1.3.9.8 1.3 2 .9 2.5.7.1-.6.3-.9.6-1.1-1.9-.2-3.9-.9-3.9-4.2 0-.9.3-1.7.9-2.3-.1-.2-.4-1.1.1-2.3 0 0 .7-.2 2.3.9a8 8 0 0 1 4.2 0c1.6-1.1 2.3-.9 2.3-.9.5 1.2.2 2.1.1 2.3.5.6.9 1.4.9 2.3 0 3.3-2 4-3.9 4.2.3.3.6.8.6 1.6v2.4c0 .2.2.5.6.4A8.5 8.5 0 0 0 12 3.5z"/>',
     copy: '<rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5v-2a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2"/>',
     download: '<path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 19.5h14"/>',
+    plane: '<path d="M20.5 3.5 10.8 13.2M20.5 3.5l-6 17-3.7-7.3-7.3-3.7z"/>',
     send: '<path d="M12 19V5.5M6 11l6-6 6 6"/>',
     left: '<rect x="3.5" y="5" width="17" height="14" rx="2.5"/><path d="M9.5 5v14"/>',
     right: '<rect x="3.5" y="5" width="17" height="14" rx="2.5"/><path d="M14.5 5v14"/>',
@@ -1997,7 +1998,14 @@ if (k === 'ink') { inkTool = inkTool === b.dataset.k ? '' : b.dataset.k; if (ink
       `<button type="button" class="mi" data-act="copy">${I('copy')}${t('copy_answers')}</button><button type="button" class="mi" data-act="download">${I('download')}${t('download_json')}</button><hr>` +
       (S.notes ? `<button type="button" class="mi" data-act="notes" data-m="local">${I('spark')}<span>${t('wn_row', { v: esc(S.version) })}</span></button>` : '') +
       `<button type="button" class="mi kd" data-act="keys" aria-expanded="${keysOpen}">${I('kbd')}<span>${t('keys')}</span><span class="kh"><kbd>?</kbd></span>${I('chevr', 'ch')}</button>` +
-      (keysOpen ? '<div class="keys">' + KEYS.map(([ks, l]) => `<span>${ks.map(x => `<kbd>${x}</kbd>`).join('')}</span><span>${t(l)}</span>`).join('') + '</div>' : '');
+      (keysOpen ? '<div class="keys">' + KEYS.map(([ks, l]) => `<span>${ks.map(x => `<kbd>${x}</kbd>`).join('')}</span><span>${t(l)}</span>`).join('') + '</div>' : '') + authorCard();
+  }
+  /* кто делает FrontKick и куда написать: Telegram лично автору, обращение на GitHub видно всем; версия подставляется в обращение */
+  const TELEGRAM = 'https://t.me/DenisKey';
+  function authorCard() {
+    const link = (href, ic, label, tip) => `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer" data-tip="${tip}">${I(ic)}${label}</a>`;
+    return `<div class="author"><i aria-hidden="true"></i><p>${t('author_hi')}<br>${t('author_text')}</p><span>` + link(TELEGRAM, 'plane', 'Telegram', t('author_tg_tip')) +
+      (S.repo ? link(S.repo + '/issues/new?body=' + encodeURIComponent('\n\nFrontKick ' + (S.version || '')), 'github', t('author_issue'), t('author_issue_tip')) : '') + '</span></div>';
   }
   /* проверить обновления сейчас: GitHub без суточного кэша; итог — строкой под шапкой меню (вышла версия — прежняя строка «Обновить») */
   let chk = null;
@@ -2051,7 +2059,8 @@ if (k === 'ink') { inkTool = inkTool === b.dataset.k ? '' : b.dataset.k; if (ink
   }
   function menu(anchor, html, stay) {
     if (!stay && menuFor === anchor.dataset.act && !pop.hidden) return closeMenu();
-    pop.innerHTML = html; pop.hidden = false; menuFor = anchor.dataset.act; anchor.setAttribute('aria-expanded', 'true'); thumbs();
+    const top = stay ? pop.scrollTop : 0;
+    pop.innerHTML = html; pop.hidden = false; menuFor = anchor.dataset.act; anchor.setAttribute('aria-expanded', 'true'); thumbs(); pop.scrollTop = top;
     const a = anchor.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
     let y = a.bottom + 6; if (y + h > innerHeight - 8) y = Math.max(8, a.top - h - 6);
     put(pop, { l: Math.max(8, Math.min(a.right - w, innerWidth - w - 8)), t: y });

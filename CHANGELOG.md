@@ -6,6 +6,16 @@ GitHub release text is printed from it by `node frontkick.mjs notes <version>`.
 Keep the format: a heading `## <version> — <YYYY-MM-DD>`, then `### en` and `### ru`, then one line
 per change: `- **Title.** One or two sentences.` Plain text only, no links or code. Newest first.
 
+## 0.4.1 — 2026-12-24
+
+### en
+
+- **Small design fixes.** Section headings in the panel sit closer to their own list. On a short screen the view menu now scrolls, so nothing is cut off.
+
+### ru
+
+- **Мелкие правки дизайна.** Заголовки разделов в панели стоят ближе к своим спискам. На низком экране меню вида теперь прокручивается, и ничего не обрезается.
+
 ## 0.4.0 — 2026-12-22
 
 ### en
